@@ -21,6 +21,7 @@ func defaultExpiredNudgeTemplate() domain.SubscriptionExpiredNudgeTemplate {
 		ID:    domain.SubscriptionExpiredNudgeTemplateID,
 		Title: "Aapki shop abhi band hai! 🔴",
 		Body:  "Aapka Locazar subscription {{days_expired}} din pehle expire ho gaya. Abhi renew karein aur apni shop wapas live karein!",
+		Route: "/subscription",
 	}
 }
 
@@ -61,6 +62,11 @@ func (r *subscriptionExpiredNudgeRepository) ensureTables(ctx context.Context) e
 		if err := r.db.WithContext(ctx).Create(&tmpl).Error; err != nil {
 			return err
 		}
+	} else {
+		// Back-fill route for templates seeded before the route field existed.
+		r.db.WithContext(ctx).Model(&domain.SubscriptionExpiredNudgeTemplate{}).
+			Where("id = ? AND (route IS NULL OR route = '')", domain.SubscriptionExpiredNudgeTemplateID).
+			Update("route", "/subscription")
 	}
 	return nil
 }
@@ -152,4 +158,77 @@ func (r *subscriptionExpiredNudgeRepository) MarkSent(ctx context.Context, userI
 	return r.db.WithContext(ctx).
 		Clauses(clause.OnConflict{DoNothing: true}).
 		Create(&sent).Error
+}
+
+// ── WhatsApp template sends (admin-portal) ────────────────────────────────────
+
+func (r *subscriptionExpiredNudgeRepository) ensureWATable() error {
+	if r.db.Migrator().HasTable(&domain.SubscriptionExpiredWALog{}) {
+		return nil
+	}
+	return r.db.AutoMigrate(&domain.SubscriptionExpiredWALog{})
+}
+
+func (r *subscriptionExpiredNudgeRepository) FindWARecipients(ctx context.Context, userIDs []string) ([]domain.SubscriptionExpiredWARecipient, error) {
+	if len(userIDs) == 0 {
+		return nil, nil
+	}
+	var out []domain.SubscriptionExpiredWARecipient
+	err := r.db.WithContext(ctx).Raw(`
+		SELECT DISTINCT ON (sd.admin_id)
+		       sd.admin_id                 AS user_id,
+		       COALESCE(sd.shop_name, '')  AS shop_name,
+		       COALESCE(sd.owner_name, '') AS owner_name,
+		       COALESCE(sd.city, '')       AS city,
+		       COALESCE(sd.phone, '')      AS phone,
+		       (SELECT MAX(us.end_date) FROM user_subscriptions us WHERE us.user_id = sd.admin_id) AS end_date
+		FROM shop_details sd
+		WHERE sd.admin_id IN ?
+		ORDER BY sd.admin_id, sd.id
+	`, userIDs).Scan(&out).Error
+	return out, err
+}
+
+func (r *subscriptionExpiredNudgeRepository) PhonesSentToday(ctx context.Context, phones []string) (map[string]bool, error) {
+	result := map[string]bool{}
+	if len(phones) == 0 {
+		return result, nil
+	}
+	if err := r.ensureWATable(); err != nil {
+		return nil, err
+	}
+	var sent []string
+	err := r.db.WithContext(ctx).Model(&domain.SubscriptionExpiredWALog{}).
+		Where("status = ? AND sent_date = ? AND phone IN ?", "sent", time.Now().Format("2006-01-02"), phones).
+		Distinct("phone").
+		Pluck("phone", &sent).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range sent {
+		result[p] = true
+	}
+	return result, nil
+}
+
+func (r *subscriptionExpiredNudgeRepository) SaveWALog(ctx context.Context, entry *domain.SubscriptionExpiredWALog) error {
+	if err := r.ensureWATable(); err != nil {
+		return err
+	}
+	if entry.SentDate == "" {
+		entry.SentDate = time.Now().Format("2006-01-02")
+	}
+	return r.db.WithContext(ctx).Create(entry).Error
+}
+
+func (r *subscriptionExpiredNudgeRepository) ListWALogs(ctx context.Context, limit int) ([]domain.SubscriptionExpiredWALog, error) {
+	if err := r.ensureWATable(); err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	var rows []domain.SubscriptionExpiredWALog
+	err := r.db.WithContext(ctx).Order("id DESC").Limit(limit).Find(&rows).Error
+	return rows, err
 }

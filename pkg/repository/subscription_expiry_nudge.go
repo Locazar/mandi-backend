@@ -21,6 +21,7 @@ func defaultExpiryNudgeTemplate() domain.SubscriptionExpiryNudgeTemplate {
 		ID:    domain.SubscriptionExpiryNudgeTemplateID,
 		Title: "Subscription khatam hone wala hai! ⏰",
 		Body:  "Aapka Locazar subscription sirf {{days_left}} din mein expire ho jayega. Abhi renew karein aur apni shop live rakhe customers ke liye!",
+		Route: "/subscription",
 	}
 }
 
@@ -61,6 +62,11 @@ func (r *subscriptionExpiryNudgeRepository) ensureTables(ctx context.Context) er
 		if err := r.db.WithContext(ctx).Create(&tmpl).Error; err != nil {
 			return err
 		}
+	} else {
+		// Back-fill route for templates seeded before the route field existed.
+		r.db.WithContext(ctx).Model(&domain.SubscriptionExpiryNudgeTemplate{}).
+			Where("id = ? AND (route IS NULL OR route = '')", domain.SubscriptionExpiryNudgeTemplateID).
+			Update("route", "/subscription")
 	}
 	return nil
 }

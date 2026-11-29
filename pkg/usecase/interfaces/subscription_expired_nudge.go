@@ -20,6 +20,49 @@ type SubscriptionExpiredNudgeUseCase interface {
 	// in-process ticker and also triggerable on demand via the admin portal
 	// "Run now" button. Idempotent: the sent ledger prevents double-sends.
 	RunSweep(ctx context.Context) (SubscriptionExpiredNudgeSweepResult, error)
+
+	// SendWhatsApp sends an approved WhatsApp template (Meta Cloud API) to the
+	// selected sellers, or to a single test number. Synchronous; callers send
+	// in small batches (max SubscriptionExpiredWAMaxBatch user IDs per call).
+	SendWhatsApp(ctx context.Context, req SubscriptionExpiredWASendRequest) (SubscriptionExpiredWASendResult, error)
+
+	// ListWhatsAppLog returns the most recent WhatsApp send attempts.
+	ListWhatsAppLog(ctx context.Context, limit int) ([]domain.SubscriptionExpiredWALog, error)
+}
+
+// SubscriptionExpiredWAMaxBatch caps user IDs per SendWhatsApp call so one
+// HTTP request stays well inside proxy/load-balancer timeouts.
+const SubscriptionExpiredWAMaxBatch = 50
+
+// SubscriptionExpiredWASendRequest describes one WhatsApp template send.
+// Params fill the template body {{1}}, {{2}}, ... in order; each value may use
+// the placeholders {{owner_name}}, {{shop_name}}, {{city}} and {{days_expired}}.
+type SubscriptionExpiredWASendRequest struct {
+	UserIDs      []string
+	TestPhone    string
+	TemplateName string
+	Language     string
+	HeaderImage  string
+	Params       []string
+	ResendToday  bool
+	DryRun       bool
+	SentBy       string
+}
+
+type SubscriptionExpiredWASendItem struct {
+	UserID    string `json:"user_id"`
+	ShopName  string `json:"shop_name"`
+	Phone     string `json:"phone"`
+	Status    string `json:"status"` // sent | failed | skipped | dry_run
+	MessageID string `json:"message_id,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
+type SubscriptionExpiredWASendResult struct {
+	Sent    int                             `json:"sent"`
+	Failed  int                             `json:"failed"`
+	Skipped int                             `json:"skipped"`
+	Items   []SubscriptionExpiredWASendItem `json:"items"`
 }
 
 type SubscriptionExpiredNudgeSweepResult struct {

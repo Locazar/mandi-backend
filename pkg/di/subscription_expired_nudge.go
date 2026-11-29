@@ -5,6 +5,7 @@ import (
 	"github.com/rohit221990/mandi-backend/pkg/db"
 	"github.com/rohit221990/mandi-backend/pkg/repository"
 	"github.com/rohit221990/mandi-backend/pkg/service/cloud"
+	"github.com/rohit221990/mandi-backend/pkg/service/whatsapp"
 	"github.com/rohit221990/mandi-backend/pkg/usecase"
 	usecaseinterfaces "github.com/rohit221990/mandi-backend/pkg/usecase/interfaces"
 )
@@ -27,5 +28,5 @@ func InitializeSubscriptionExpiredNudgeUseCase(cfg config.Config) (usecaseinterf
 	notificationUC := usecase.NewNotificationUseCaseWithDB(notificationRepo, gormDB, cfg, cloudService)
 
 	expiredNudgeRepo := repository.NewSubscriptionExpiredNudgeRepository(gormDB)
-	return usecase.NewSubscriptionExpiredNudgeUseCase(expiredNudgeRepo, notificationUC), nil
+	return usecase.NewSubscriptionExpiredNudgeUseCase(expiredNudgeRepo, notificationUC, whatsapp.NewClient(cfg.WAPhoneNumberID, cfg.WAAccessToken)), nil
 }

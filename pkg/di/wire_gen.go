@@ -115,7 +115,7 @@ func InitializeApi(cfg config.Config) (*http.ServerHTTP, error) {
 	subscriptionExpiryNudgeUseCase := usecase.NewSubscriptionExpiryNudgeUseCase(subscriptionExpiryNudgeRepository, notificationUseCase)
 	subscriptionExpiryNudgeHandler := handler.NewSubscriptionExpiryNudgeHandler(subscriptionExpiryNudgeUseCase)
 	subscriptionExpiredNudgeRepository := repository.NewSubscriptionExpiredNudgeRepository(gormDB)
-	subscriptionExpiredNudgeUseCase := usecase.NewSubscriptionExpiredNudgeUseCase(subscriptionExpiredNudgeRepository, notificationUseCase)
+	subscriptionExpiredNudgeUseCase := usecase.NewSubscriptionExpiredNudgeUseCase(subscriptionExpiredNudgeRepository, notificationUseCase, provideWAClient(cfg))
 	subscriptionExpiredNudgeHandler := handler.NewSubscriptionExpiredNudgeHandler(subscriptionExpiredNudgeUseCase)
 	promotionRepository := repository.NewPromotionRepository(gormDB)
 	promotionUseCase := usecase.NewPromotionUseCase(promotionRepository)

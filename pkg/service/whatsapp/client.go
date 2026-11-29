@@ -92,8 +92,16 @@ type templateComponent struct {
 }
 
 type templateParameter struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+	Type  string    `json:"type"`
+	Text  string    `json:"text,omitempty"`
+	Image *mediaRef `json:"image,omitempty"`
+}
+
+// mediaRef points at a header image: either a public https link or the ID of
+// media already uploaded to WhatsApp.
+type mediaRef struct {
+	ID   string `json:"id,omitempty"`
+	Link string `json:"link,omitempty"`
 }
 
 type sendResp struct {
@@ -143,6 +151,53 @@ func (c *Client) SendTemplate(to, name, lang string, bodyParams ...string) (stri
 		Type:             "template",
 		Template:         tpl,
 	})
+}
+
+// SendTemplateWithImage sends an approved template that has an IMAGE header.
+// headerImage is a public https URL or a WhatsApp media ID (all digits); when
+// it is empty this behaves exactly like SendTemplate.
+func (c *Client) SendTemplateWithImage(to, name, lang, headerImage string, bodyParams ...string) (string, error) {
+	headerImage = strings.TrimSpace(headerImage)
+	if headerImage == "" {
+		return c.SendTemplate(to, name, lang, bodyParams...)
+	}
+	img := &mediaRef{Link: headerImage}
+	if isAllDigits(headerImage) {
+		img = &mediaRef{ID: headerImage}
+	}
+	tpl := templateBody{
+		Name:     name,
+		Language: templateLanguage{Code: lang},
+		Components: []templateComponent{{
+			Type:       "header",
+			Parameters: []templateParameter{{Type: "image", Image: img}},
+		}},
+	}
+	if len(bodyParams) > 0 {
+		params := make([]templateParameter, 0, len(bodyParams))
+		for _, p := range bodyParams {
+			params = append(params, templateParameter{Type: "text", Text: templateSafe(p)})
+		}
+		tpl.Components = append(tpl.Components, templateComponent{Type: "body", Parameters: params})
+	}
+	return c.post(sendTemplateReq{
+		MessagingProduct: "whatsapp",
+		To:               to,
+		Type:             "template",
+		Template:         tpl,
+	})
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // ErrNotConfigured is returned when WA_PHONE_NUMBER_ID or WA_ACCESS_TOKEN is

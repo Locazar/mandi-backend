@@ -1,13 +1,17 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rohit221990/mandi-backend/pkg/api/handler/request"
 	"github.com/rohit221990/mandi-backend/pkg/api/handler/response"
 	"github.com/rohit221990/mandi-backend/pkg/domain"
+	"github.com/rohit221990/mandi-backend/pkg/service/whatsapp"
 	usecaseInterfaces "github.com/rohit221990/mandi-backend/pkg/usecase/interfaces"
+	"github.com/rohit221990/mandi-backend/pkg/utils"
 )
 
 // SubscriptionExpiredNudgeHandler exposes the already-expired-subscription
@@ -120,4 +124,59 @@ func (h *SubscriptionExpiredNudgeHandler) RunSweep(ctx *gin.Context) {
 		return
 	}
 	response.SuccessResponse(ctx, http.StatusOK, "Sweep complete", result)
+}
+
+// SendWhatsApp godoc
+//
+//	@Summary		Send a WhatsApp template to expired-subscription sellers
+//	@Description	Sends an approved Meta WhatsApp template to up to 50 selected sellers per call (or to test_phone only). Sellers already messaged today are skipped unless resend_today is true.
+//	@Security		BearerAuth
+//	@Tags			Notification
+//	@Param			input	body	request.SendSubscriptionExpiredWhatsApp	true	"Send request"
+//	@Router			/admin/subscription-expired-nudges/whatsapp/send [post]
+//	@Success		200	{object}	response.Response{}
+func (h *SubscriptionExpiredNudgeHandler) SendWhatsApp(ctx *gin.Context) {
+	var req request.SendSubscriptionExpiredWhatsApp
+	if err := ctx.ShouldBindJSON(&req); err != nil {
+		response.ErrorResponse(ctx, http.StatusBadRequest, "Validation failed", err, nil)
+		return
+	}
+	result, err := h.uc.SendWhatsApp(ctx.Request.Context(), usecaseInterfaces.SubscriptionExpiredWASendRequest{
+		UserIDs:      req.UserIDs,
+		TestPhone:    req.TestPhone,
+		TemplateName: req.TemplateName,
+		Language:     req.Language,
+		HeaderImage:  req.HeaderImage,
+		Params:       req.Params,
+		ResendToday:  req.ResendToday,
+		DryRun:       req.DryRun,
+		SentBy:       utils.GetUserIdFromContext(ctx),
+	})
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, whatsapp.ErrNotConfigured) {
+			status = http.StatusServiceUnavailable
+		}
+		response.ErrorResponse(ctx, status, "WhatsApp send failed", err, nil)
+		return
+	}
+	response.SuccessResponse(ctx, http.StatusOK, "WhatsApp send complete", result)
+}
+
+// GetWhatsAppLog godoc
+//
+//	@Summary	Recent WhatsApp template sends to expired-subscription sellers
+//	@Security	BearerAuth
+//	@Tags		Notification
+//	@Param		limit	query	int	false	"Rows (max 500, default 100)"
+//	@Router		/admin/subscription-expired-nudges/whatsapp/log [get]
+//	@Success	200	{object}	response.Response{}
+func (h *SubscriptionExpiredNudgeHandler) GetWhatsAppLog(ctx *gin.Context) {
+	limit, _ := strconv.Atoi(ctx.DefaultQuery("limit", "100"))
+	rows, err := h.uc.ListWhatsAppLog(ctx.Request.Context(), limit)
+	if err != nil {
+		response.ErrorResponse(ctx, http.StatusInternalServerError, "Failed to fetch WhatsApp log", err, nil)
+		return
+	}
+	response.SuccessResponse(ctx, http.StatusOK, "WhatsApp log fetched", rows)
 }
