@@ -118,6 +118,19 @@ func (uc *subscriptionExpiredNudgeUseCase) RunSweep(ctx context.Context) (usecas
 
 var waTemplateNameRe = regexp.MustCompile(`^[a-z0-9_]{1,512}$`)
 
+// namedParamRe matches a param token that is exactly one named variable, e.g.
+// "{{city}}" or "{{owner_name}}". These require parameter_name in the Cloud API.
+var namedParamRe = regexp.MustCompile(`^\{\{([a-z_][a-z0-9_]*)\}\}$`)
+
+// waParamName extracts the variable name from a {{variable_name}} token.
+// Returns "" for positional tokens ({{1}}) or plain text values.
+func waParamName(rawToken string) string {
+	if m := namedParamRe.FindStringSubmatch(strings.TrimSpace(rawToken)); len(m) > 1 {
+		return m[1]
+	}
+	return ""
+}
+
 // waSendGap spaces sends out (~8/s), well under Meta's per-number throughput.
 const waSendGap = 120 * time.Millisecond
 
@@ -273,13 +286,24 @@ func (uc *subscriptionExpiredNudgeUseCase) SendWhatsApp(ctx context.Context, req
 
 func (uc *subscriptionExpiredNudgeUseCase) sendOneWA(ctx context.Context, req usecaseInterfaces.SubscriptionExpiredWASendRequest, r domain.SubscriptionExpiredWARecipient) usecaseInterfaces.SubscriptionExpiredWASendItem {
 	item := usecaseInterfaces.SubscriptionExpiredWASendItem{UserID: r.UserID, ShopName: r.ShopName, Phone: r.Phone}
-	params := renderWAParams(req.Params, r)
+	rendered := renderWAParams(req.Params, r)
+	// Build BodyParams, attaching the variable name when the raw token is a
+	// named-variable reference ({{city}} → name "city"). Meta's Cloud API v19+
+	// requires parameter_name for templates created with named variables.
+	bodyParams := make([]whatsapp.BodyParam, len(rendered))
+	for i, v := range rendered {
+		name := ""
+		if i < len(req.Params) {
+			name = waParamName(req.Params[i])
+		}
+		bodyParams[i] = whatsapp.BodyParam{Name: name, Text: v}
+	}
 	if req.DryRun {
 		item.Status = "dry_run"
-		item.Error = "would send: " + strings.Join(params, " | ")
+		item.Error = "would send: " + strings.Join(rendered, " | ")
 		return item
 	}
-	msgID, err := uc.wa.SendTemplateWithImage(r.Phone, req.TemplateName, req.Language, req.HeaderImage, params...)
+	msgID, err := uc.wa.SendTemplateWithImageNamed(r.Phone, req.TemplateName, req.Language, req.HeaderImage, bodyParams)
 	if err != nil {
 		item.Status = "failed"
 		item.Error = err.Error()
@@ -342,4 +366,21 @@ func waIsDigits(s string) bool {
 		}
 	}
 	return true
+}
+
+func (uc *subscriptionExpiredNudgeUseCase) ListWhatsAppTemplates(ctx context.Context) ([]whatsapp.Template, error) {
+	if uc.wa == nil {
+		return nil, whatsapp.ErrNotConfigured
+	}
+	all, err := uc.wa.ListTemplates()
+	if err != nil {
+		return nil, err
+	}
+	approved := make([]whatsapp.Template, 0, len(all))
+	for _, t := range all {
+		if strings.EqualFold(t.Status, "APPROVED") {
+			approved = append(approved, t)
+		}
+	}
+	return approved, nil
 }

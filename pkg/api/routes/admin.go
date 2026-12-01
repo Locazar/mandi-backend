@@ -677,6 +677,7 @@ func AdminRoutes(api *gin.RouterGroup, authHandler handlerInterface.AuthHandler,
 			expiredNudges.POST("/run-sweep", subscriptionExpiredNudgeHandler.RunSweep)
 			expiredNudges.POST("/whatsapp/send", subscriptionExpiredNudgeHandler.SendWhatsApp)
 			expiredNudges.GET("/whatsapp/log", subscriptionExpiredNudgeHandler.GetWhatsAppLog)
+			expiredNudges.GET("/whatsapp/templates", subscriptionExpiredNudgeHandler.GetWhatsAppTemplates)
 		}
 
 		// Promotion category/type admin mutations (create/update types & categories)

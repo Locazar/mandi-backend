@@ -180,3 +180,23 @@ func (h *SubscriptionExpiredNudgeHandler) GetWhatsAppLog(ctx *gin.Context) {
 	}
 	response.SuccessResponse(ctx, http.StatusOK, "WhatsApp log fetched", rows)
 }
+
+// GetWhatsAppTemplates godoc
+//
+//	@Summary	Approved WhatsApp message templates (for the admin-portal picker)
+//	@Security	BearerAuth
+//	@Tags		Notification
+//	@Router		/admin/subscription-expired-nudges/whatsapp/templates [get]
+//	@Success	200	{object}	response.Response{}
+func (h *SubscriptionExpiredNudgeHandler) GetWhatsAppTemplates(ctx *gin.Context) {
+	templates, err := h.uc.ListWhatsAppTemplates(ctx.Request.Context())
+	if err != nil {
+		status := http.StatusBadGateway
+		if errors.Is(err, whatsapp.ErrNotConfigured) || errors.Is(err, whatsapp.ErrNoBusinessAccount) {
+			status = http.StatusServiceUnavailable
+		}
+		response.ErrorResponse(ctx, status, "Failed to fetch WhatsApp templates", err, nil)
+		return
+	}
+	response.SuccessResponse(ctx, http.StatusOK, "WhatsApp templates fetched", templates)
+}

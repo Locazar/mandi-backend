@@ -28,5 +28,5 @@ func InitializeSubscriptionExpiredNudgeUseCase(cfg config.Config) (usecaseinterf
 	notificationUC := usecase.NewNotificationUseCaseWithDB(notificationRepo, gormDB, cfg, cloudService)
 
 	expiredNudgeRepo := repository.NewSubscriptionExpiredNudgeRepository(gormDB)
-	return usecase.NewSubscriptionExpiredNudgeUseCase(expiredNudgeRepo, notificationUC, whatsapp.NewClient(cfg.WAPhoneNumberID, cfg.WAAccessToken)), nil
+	return usecase.NewSubscriptionExpiredNudgeUseCase(expiredNudgeRepo, notificationUC, whatsapp.NewClient(cfg.WAPhoneNumberID, cfg.WAAccessToken).WithBusinessAccount(cfg.WABusinessAccountID)), nil
 }

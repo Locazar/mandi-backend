@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/rohit221990/mandi-backend/pkg/domain"
+	"github.com/rohit221990/mandi-backend/pkg/service/whatsapp"
 )
 
 // SubscriptionExpiredNudgeUseCase manages the daily automated reminder sent to
@@ -25,6 +26,10 @@ type SubscriptionExpiredNudgeUseCase interface {
 	// selected sellers, or to a single test number. Synchronous; callers send
 	// in small batches (max SubscriptionExpiredWAMaxBatch user IDs per call).
 	SendWhatsApp(ctx context.Context, req SubscriptionExpiredWASendRequest) (SubscriptionExpiredWASendResult, error)
+
+	// ListWhatsAppTemplates returns the APPROVED templates of the WhatsApp
+	// Business Account, for the template picker in admin-portal.
+	ListWhatsAppTemplates(ctx context.Context) ([]whatsapp.Template, error)
 
 	// ListWhatsAppLog returns the most recent WhatsApp send attempts.
 	ListWhatsAppLog(ctx context.Context, limit int) ([]domain.SubscriptionExpiredWALog, error)

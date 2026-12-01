@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -20,9 +21,10 @@ const ErrCodeOutsideWindow = 131047
 
 // Client sends messages via the Meta WhatsApp Business Cloud API.
 type Client struct {
-	phoneNumberID string
-	accessToken   string
-	http          *http.Client
+	phoneNumberID     string
+	accessToken       string
+	businessAccountID string
+	http              *http.Client
 }
 
 func NewClient(phoneNumberID, accessToken string) *Client {
@@ -31,6 +33,12 @@ func NewClient(phoneNumberID, accessToken string) *Client {
 		accessToken:   accessToken,
 		http:          &http.Client{Timeout: 10 * time.Second},
 	}
+}
+
+// WithBusinessAccount sets the WABA ID used to list message templates.
+func (c *Client) WithBusinessAccount(wabaID string) *Client {
+	c.businessAccountID = strings.TrimSpace(wabaID)
+	return c
 }
 
 // Enabled returns false when the credentials are not configured, so callers
@@ -92,9 +100,18 @@ type templateComponent struct {
 }
 
 type templateParameter struct {
-	Type  string    `json:"type"`
-	Text  string    `json:"text,omitempty"`
-	Image *mediaRef `json:"image,omitempty"`
+	Type          string    `json:"type"`
+	ParameterName string    `json:"parameter_name,omitempty"` // required for named-variable templates ({{city}} etc.)
+	Text          string    `json:"text,omitempty"`
+	Image         *mediaRef `json:"image,omitempty"`
+}
+
+// BodyParam is a template body parameter. Set Name to the template variable's
+// name for templates that use named variables (e.g. "city" for {{city}});
+// leave it empty for positional templates ({{1}}, {{2}}, …).
+type BodyParam struct {
+	Name string
+	Text string
 }
 
 // mediaRef points at a header image: either a public https link or the ID of
@@ -188,6 +205,48 @@ func (c *Client) SendTemplateWithImage(to, name, lang, headerImage string, bodyP
 	})
 }
 
+// SendTemplateWithImageNamed sends an approved template that may have an IMAGE
+// header and body parameters with optional variable names. Use this instead of
+// SendTemplateWithImage when the template was created with named variables
+// ({{city}}, {{owner_name}}, …) so that parameter_name is included in the
+// send request as Meta's Cloud API v19+ requires.
+func (c *Client) SendTemplateWithImageNamed(to, name, lang, headerImage string, bodyParams []BodyParam) (string, error) {
+	headerImage = strings.TrimSpace(headerImage)
+
+	var components []templateComponent
+	if headerImage != "" {
+		img := &mediaRef{Link: headerImage}
+		if isAllDigits(headerImage) {
+			img = &mediaRef{ID: headerImage}
+		}
+		components = append(components, templateComponent{
+			Type:       "header",
+			Parameters: []templateParameter{{Type: "image", Image: img}},
+		})
+	}
+	if len(bodyParams) > 0 {
+		params := make([]templateParameter, 0, len(bodyParams))
+		for _, p := range bodyParams {
+			tp := templateParameter{Type: "text", Text: templateSafe(p.Text)}
+			if p.Name != "" {
+				tp.ParameterName = p.Name
+			}
+			params = append(params, tp)
+		}
+		components = append(components, templateComponent{Type: "body", Parameters: params})
+	}
+	return c.post(sendTemplateReq{
+		MessagingProduct: "whatsapp",
+		To:               to,
+		Type:             "template",
+		Template: templateBody{
+			Name:       name,
+			Language:   templateLanguage{Code: lang},
+			Components: components,
+		},
+	})
+}
+
 func isAllDigits(s string) bool {
 	if s == "" {
 		return false
@@ -251,4 +310,105 @@ func templateSafe(s string) string {
 		s = "-"
 	}
 	return s
+}
+
+// Template is one message template from the WhatsApp Business Account.
+type Template struct {
+	Name           string `json:"name"`
+	Language       string `json:"language"`
+	Status         string `json:"status"`
+	Category       string `json:"category"`
+	HeaderFormat   string `json:"header_format,omitempty"` // IMAGE | TEXT | VIDEO | DOCUMENT
+	HeaderText     string `json:"header_text,omitempty"`
+	HeaderExample  string `json:"header_example,omitempty"` // sample image URL Meta stored at approval
+	Body           string `json:"body"`
+	BodyParamCount int    `json:"body_param_count"`
+	Footer         string `json:"footer,omitempty"`
+}
+
+// ErrNoBusinessAccount is returned by ListTemplates when WA_BUSINESS_ACCOUNT_ID is not set.
+var ErrNoBusinessAccount = errors.New("set WA_BUSINESS_ACCOUNT_ID to list WhatsApp templates")
+
+var bodyParamRe = regexp.MustCompile(`\{\{\s*(\d+)\s*\}\}`)
+
+// ListTemplates returns the message templates of the WhatsApp Business
+// Account (all statuses; callers filter for APPROVED).
+func (c *Client) ListTemplates() ([]Template, error) {
+	if c.accessToken == "" {
+		return nil, ErrNotConfigured
+	}
+	if c.businessAccountID == "" {
+		return nil, ErrNoBusinessAccount
+	}
+	next := fmt.Sprintf("%s/%s/message_templates?fields=name,language,status,category,components&limit=100", apiBase, c.businessAccountID)
+	var out []Template
+	for page := 0; next != "" && page < 10; page++ {
+		req, err := http.NewRequest(http.MethodGet, next, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+c.accessToken)
+		resp, err := c.http.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode >= 300 {
+			var e errResp
+			_ = json.Unmarshal(raw, &e)
+			return nil, &APIError{Status: resp.StatusCode, Code: e.Error.Code, Body: string(raw)}
+		}
+		var parsed struct {
+			Data []struct {
+				Name       string `json:"name"`
+				Language   string `json:"language"`
+				Status     string `json:"status"`
+				Category   string `json:"category"`
+				Components []struct {
+					Type    string `json:"type"`
+					Format  string `json:"format"`
+					Text    string `json:"text"`
+					Example struct {
+						HeaderHandle []string `json:"header_handle"`
+					} `json:"example"`
+				} `json:"components"`
+			} `json:"data"`
+			Paging struct {
+				Next string `json:"next"`
+			} `json:"paging"`
+		}
+		if err := json.Unmarshal(raw, &parsed); err != nil {
+			return nil, err
+		}
+		for _, d := range parsed.Data {
+			t := Template{Name: d.Name, Language: d.Language, Status: d.Status, Category: d.Category}
+			for _, comp := range d.Components {
+				switch strings.ToUpper(comp.Type) {
+				case "HEADER":
+					t.HeaderFormat = strings.ToUpper(comp.Format)
+					t.HeaderText = comp.Text
+					if len(comp.Example.HeaderHandle) > 0 {
+						t.HeaderExample = comp.Example.HeaderHandle[0]
+					}
+				case "BODY":
+					t.Body = comp.Text
+					max := 0
+					for _, m := range bodyParamRe.FindAllStringSubmatch(comp.Text, -1) {
+						var n int
+						fmt.Sscanf(m[1], "%d", &n)
+						if n > max {
+							max = n
+						}
+					}
+					t.BodyParamCount = max
+				case "FOOTER":
+					t.Footer = comp.Text
+				}
+			}
+			out = append(out, t)
+		}
+		next = parsed.Paging.Next
+	}
+	return out, nil
 }

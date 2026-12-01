@@ -145,6 +145,10 @@ type Config struct {
 	WAAccessToken        string `mapstructure:"WA_ACCESS_TOKEN"`
 	WAWebhookVerifyToken string `mapstructure:"WA_WEBHOOK_VERIFY_TOKEN"`
 	WABizPhone           string `mapstructure:"WA_BIZ_PHONE"`
+	// WABusinessAccountID is the WhatsApp Business Account (WABA) ID from
+	// WhatsApp Manager → API Setup. Optional: only needed to list approved
+	// message templates in admin-portal.
+	WABusinessAccountID string `mapstructure:"WA_BUSINESS_ACCOUNT_ID"`
 
 	Security SecurityConfig `mapstructure:"security"`
 }

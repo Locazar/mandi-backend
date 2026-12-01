@@ -252,5 +252,5 @@ func provideAlertRuleRegistry() *alert_engine.RuleRegistry {
 }
 
 func provideWAClient(cfg config.Config) *whatsapp.Client {
-	return whatsapp.NewClient(cfg.WAPhoneNumberID, cfg.WAAccessToken)
+	return whatsapp.NewClient(cfg.WAPhoneNumberID, cfg.WAAccessToken).WithBusinessAccount(cfg.WABusinessAccountID)
 }
