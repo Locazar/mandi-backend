@@ -34,6 +34,7 @@ func AdminRoutes(api *gin.RouterGroup, authHandler handlerInterface.AuthHandler,
 	waRelayHandler *handler.WARelayHandler,
 	leadRequestHandler *handler.LeadRequestHandler,
 	shopActionLogHandler *handler.ShopActionLogHandler,
+	customerWAHandler *handler.CustomerWAHandler,
 ) {
 
 	auth := api.Group("/auth")
@@ -678,6 +679,14 @@ func AdminRoutes(api *gin.RouterGroup, authHandler handlerInterface.AuthHandler,
 			expiredNudges.POST("/whatsapp/send", subscriptionExpiredNudgeHandler.SendWhatsApp)
 			expiredNudges.GET("/whatsapp/log", subscriptionExpiredNudgeHandler.GetWhatsAppLog)
 			expiredNudges.GET("/whatsapp/templates", subscriptionExpiredNudgeHandler.GetWhatsAppTemplates)
+		}
+
+		customerWA := api.Group("/customer-whatsapp", adminHandler.RequirePermission(domain.PermCanSendNotifications))
+		{
+			customerWA.GET("/customers", customerWAHandler.ListCustomers)
+			customerWA.POST("/whatsapp/send", customerWAHandler.SendWhatsApp)
+			customerWA.GET("/whatsapp/log", customerWAHandler.GetLog)
+			customerWA.GET("/whatsapp/templates", customerWAHandler.GetTemplates)
 		}
 
 		// Promotion category/type admin mutations (create/update types & categories)
