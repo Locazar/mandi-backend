@@ -25,7 +25,7 @@ func (r *customerWARepository) ensureLogTable() error {
 func (r *customerWARepository) ListCustomers(ctx context.Context, search string, limit, offset int) ([]domain.CustomerWACandidate, int64, error) {
 	q := r.db.WithContext(ctx).Table("users").
 		Select("id AS user_id, first_name, last_name, phone").
-		Where("phone != '' AND phone_verified = true")
+		Where("phone != '' AND deleted_at IS NULL")
 
 	if search != "" {
 		like := "%" + search + "%"
