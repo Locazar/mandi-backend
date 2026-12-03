@@ -48,16 +48,23 @@ func (h *CustomerWAHandler) ListCustomers(ctx *gin.Context) {
 	})
 }
 
+// directPhoneJSON is a CSV-broadcast row: phone + display name.
+type directPhoneJSON struct {
+	Phone string `json:"phone"`
+	Name  string `json:"name"`
+}
+
 // sendCustomerWARequest is the JSON body for POST …/whatsapp/send.
 type sendCustomerWARequest struct {
-	UserIDs      []string `json:"user_ids"`
-	TestPhone    string   `json:"test_phone"`
-	TemplateName string   `json:"template_name" binding:"required"`
-	Language     string   `json:"language"`
-	HeaderImage  string   `json:"header_image"`
-	Params       []string `json:"params"`
-	ResendToday  bool     `json:"resend_today"`
-	DryRun       bool     `json:"dry_run"`
+	UserIDs      []string          `json:"user_ids"`
+	DirectPhones []directPhoneJSON `json:"direct_phones"` // CSV broadcast — bypasses DB lookup
+	TestPhone    string            `json:"test_phone"`
+	TemplateName string            `json:"template_name" binding:"required"`
+	Language     string            `json:"language"`
+	HeaderImage  string            `json:"header_image"`
+	Params       []string          `json:"params"`
+	ResendToday  bool              `json:"resend_today"`
+	DryRun       bool              `json:"dry_run"`
 }
 
 // SendWhatsApp godoc
@@ -74,8 +81,13 @@ func (h *CustomerWAHandler) SendWhatsApp(ctx *gin.Context) {
 		response.ErrorResponse(ctx, http.StatusBadRequest, "Validation failed", err, nil)
 		return
 	}
+	directPhones := make([]usecaseInterfaces.DirectPhone, len(req.DirectPhones))
+	for i, dp := range req.DirectPhones {
+		directPhones[i] = usecaseInterfaces.DirectPhone{Phone: dp.Phone, Name: dp.Name}
+	}
 	result, err := h.uc.SendWhatsApp(ctx.Request.Context(), usecaseInterfaces.CustomerWASendRequest{
 		UserIDs:      req.UserIDs,
+		DirectPhones: directPhones,
 		TestPhone:    req.TestPhone,
 		TemplateName: req.TemplateName,
 		Language:     req.Language,
@@ -124,11 +136,14 @@ func (h *CustomerWAHandler) GetLog(ctx *gin.Context) {
 func (h *CustomerWAHandler) GetTemplates(ctx *gin.Context) {
 	templates, err := h.uc.ListTemplates(ctx.Request.Context())
 	if err != nil {
-		status := http.StatusBadGateway
+		// When WA isn't fully configured (no business account ID) return an
+		// empty list so the frontend falls back to its built-in presets rather
+		// than showing a 503 error.
 		if errors.Is(err, whatsapp.ErrNotConfigured) || errors.Is(err, whatsapp.ErrNoBusinessAccount) {
-			status = http.StatusServiceUnavailable
+			response.SuccessResponse(ctx, http.StatusOK, "Templates fetched", []any{})
+			return
 		}
-		response.ErrorResponse(ctx, status, "Failed to fetch templates", err, nil)
+		response.ErrorResponse(ctx, http.StatusBadGateway, "Failed to fetch templates", err, nil)
 		return
 	}
 	response.SuccessResponse(ctx, http.StatusOK, "Templates fetched", templates)

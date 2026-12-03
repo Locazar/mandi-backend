@@ -9,9 +9,17 @@ import (
 
 const CustomerWAMaxBatch = 50
 
+// DirectPhone is a single phone+name entry used when sending from a CSV
+// (no DB lookup required).
+type DirectPhone struct {
+	Phone string
+	Name  string
+}
+
 // CustomerWASendRequest is the payload for a customer WhatsApp batch send.
 type CustomerWASendRequest struct {
 	UserIDs      []string
+	DirectPhones []DirectPhone // bypass DB lookup; used by CSV broadcast
 	TestPhone    string
 	TemplateName string
 	Language     string

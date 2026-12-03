@@ -191,11 +191,11 @@ func (h *SubscriptionExpiredNudgeHandler) GetWhatsAppLog(ctx *gin.Context) {
 func (h *SubscriptionExpiredNudgeHandler) GetWhatsAppTemplates(ctx *gin.Context) {
 	templates, err := h.uc.ListWhatsAppTemplates(ctx.Request.Context())
 	if err != nil {
-		status := http.StatusBadGateway
 		if errors.Is(err, whatsapp.ErrNotConfigured) || errors.Is(err, whatsapp.ErrNoBusinessAccount) {
-			status = http.StatusServiceUnavailable
+			response.SuccessResponse(ctx, http.StatusOK, "WhatsApp templates fetched", []any{})
+			return
 		}
-		response.ErrorResponse(ctx, status, "Failed to fetch WhatsApp templates", err, nil)
+		response.ErrorResponse(ctx, http.StatusBadGateway, "Failed to fetch WhatsApp templates", err, nil)
 		return
 	}
 	response.SuccessResponse(ctx, http.StatusOK, "WhatsApp templates fetched", templates)

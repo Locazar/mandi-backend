@@ -127,6 +127,36 @@ func (uc *customerWAUseCase) SendWhatsApp(ctx context.Context, req usecaseInterf
 		return result, whatsapp.ErrNotConfigured
 	}
 
+	// CSV broadcast: send directly to phone+name pairs, no DB lookup.
+	if len(req.DirectPhones) > 0 {
+		seen := map[string]bool{}
+		for _, dp := range req.DirectPhones {
+			phone := normaliseCustomerPhone(dp.Phone)
+			base := usecaseInterfaces.CustomerWASendItem{UserID: "csv_" + dp.Phone, Name: dp.Name, Phone: phone, Status: "skipped"}
+			switch {
+			case phone == "":
+				base.Error = "invalid phone number"
+			case seen[phone]:
+				base.Error = "duplicate phone in batch"
+			default:
+				seen[phone] = true
+				if ctx.Err() != nil {
+					base.Error = "request cancelled"
+					break
+				}
+				c := domain.CustomerWACandidate{UserID: "csv_" + phone, FirstName: dp.Name, Phone: phone}
+				item := uc.sendOne(ctx, req, c)
+				uc.tally(&result, item)
+				if !req.DryRun {
+					time.Sleep(customerWASendGap)
+				}
+				continue
+			}
+			uc.tally(&result, base)
+		}
+		return result, nil
+	}
+
 	// Test send to a single number.
 	if strings.TrimSpace(req.TestPhone) != "" {
 		phone := normaliseCustomerPhone(req.TestPhone)
