@@ -81,7 +81,7 @@ func TestBuildInvoiceAmounts(t *testing.T) {
 
 func TestBuildInvoiceNumbering(t *testing.T) {
 	inv := BuildInvoice(baseBuildInput())
-	assert.Equal(t, "LZ/2026-27/000042", inv.InvoiceNumber)
+	assert.Equal(t, "LZ/2026-27/42", inv.InvoiceNumber)
 	assert.Equal(t, "2026-27", inv.FinancialYear)
 	assert.Equal(t, 42, inv.SequenceNumber)
 }
@@ -203,7 +203,7 @@ func TestBuildInvoiceDefaultsPrefixWhenProfileBlank(t *testing.T) {
 
 	inv := BuildInvoice(in)
 
-	require.Equal(t, "LZ/2026-27/000042", inv.InvoiceNumber)
+	require.Equal(t, "LZ/2026-27/42", inv.InvoiceNumber)
 }
 
 // TestBuildInvoiceHandlesNilPaymentID covers an order that reached the builder

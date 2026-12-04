@@ -22,8 +22,8 @@ func storedInvoice() domain.Invoice {
 	return domain.Invoice{
 		ID:            "inv_1",
 		UserID:        "adm_owner",
-		InvoiceNumber: "LZ/2026-27/000042",
-		PDFObjectKey:  "invoices/LZ-2026-27-000042.pdf",
+		InvoiceNumber: "LZ/2026-27/42",
+		PDFObjectKey:  "invoices/LZ-2026-27-42.pdf",
 		InvoiceDate:   time.Now(),
 		Total:         domain.INR(149900),
 		TaxableValue:  domain.INR(127034),
@@ -57,7 +57,7 @@ func TestGetInvoiceDownloadAllowsAdminRegardlessOfOwner(t *testing.T) {
 
 	assert.NoError(t, err)
 	assert.Equal(t, "https://s3.example/signed", got.DownloadURL)
-	assert.Equal(t, "LZ-2026-27-000042.pdf", got.FileName)
+	assert.Equal(t, "LZ-2026-27-42.pdf", got.FileName)
 }
 
 func TestGetInvoiceDownloadMapsMissingRowToSentinel(t *testing.T) {
@@ -125,7 +125,7 @@ func TestGenerateAndStorePDFFailureIsReported(t *testing.T) {
 }
 
 // TestGenerateAndStorePDFDoesNotUseAGuessableObjectKey guards a real exposure:
-// inv.FileName() ("LZ-2026-27-000042.pdf") is derived from the public,
+// inv.FileName() ("LZ-2026-27-42.pdf") is derived from the public,
 // sequential invoice number. cloud.buildKey uses SaveOptions.Filename verbatim
 // when it is set, and SaveOptions.Visibility is not enforced by SaveBytes (no
 // ACL is set — this codebase's only object store is a single bucket that also

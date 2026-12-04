@@ -32,7 +32,7 @@ func FinancialYear(t time.Time) string {
 }
 
 // FormatInvoiceNumber builds the printed invoice number, e.g.
-// "LZ/2026-27/000042". Sequences wider than six digits are not truncated.
+// "LZ/2026-27/42". Sequences wider than two digits are not truncated.
 func FormatInvoiceNumber(prefix, financialYear string, sequence int) string {
-	return fmt.Sprintf("%s/%s/%06d", prefix, financialYear, sequence)
+	return fmt.Sprintf("%s/%s/%02d", prefix, financialYear, sequence)
 }

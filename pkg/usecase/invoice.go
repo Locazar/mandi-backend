@@ -77,7 +77,7 @@ func (uc *invoiceUseCase) GenerateAndStorePDF(ctx context.Context, inv domain.In
 
 	// Filename is deliberately omitted. buildKey uses it verbatim when set, and
 	// inv.FileName() is derived from the public, sequential invoice number
-	// (LZ-2026-27-000042.pdf) — a guessable key would let anyone enumerate
+	// (LZ-2026-27-42.pdf) — a guessable key would let anyone enumerate
 	// every seller's tax invoice directly from the bucket, bypassing both the
 	// ownership check in GetInvoiceDownload and the admin permission gate,
 	// since Visibility is not enforced by SaveBytes (no ACL is set; this

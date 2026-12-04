@@ -44,7 +44,7 @@ func integrationDB(t *testing.T) *gorm.DB {
 }
 
 // invoiceNumberPattern matches FormatInvoiceNumber's output, e.g.
-// "LZ/2026-27/000001".
+// "LZ/2026-27/01".
 var invoiceNumberPattern = regexp.MustCompile(`^[A-Za-z0-9]+/\d{4}-\d{2}/\d{6}$`)
 
 // TestMarkPaidAndActivateIssuesExactlyOneInvoice drives markPaidAndActivate

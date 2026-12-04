@@ -36,7 +36,7 @@ func TestInvoiceIssuedDuringPaymentReconciles(t *testing.T) {
 	assert.Equal(t, "pay_x", inv.RazorpayPaymentID)
 	assert.Equal(t, "order_x", inv.RazorpayOrderID)
 	assert.Equal(t, "subo_abc", inv.SubscriptionOrderID)
-	assert.Equal(t, "LZ/2026-27/000001", inv.InvoiceNumber)
+	assert.Equal(t, "LZ/2026-27/01", inv.InvoiceNumber)
 }
 
 // A shop lookup failure must not block the payment — the invoice still issues,

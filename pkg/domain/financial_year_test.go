@@ -33,8 +33,8 @@ func TestFinancialYear(t *testing.T) {
 }
 
 func TestFormatInvoiceNumber(t *testing.T) {
-	assert.Equal(t, "LZ/2026-27/000042", FormatInvoiceNumber("LZ", "2026-27", 42))
-	assert.Equal(t, "LZ/2026-27/000001", FormatInvoiceNumber("LZ", "2026-27", 1))
+	assert.Equal(t, "LZ/2026-27/42", FormatInvoiceNumber("LZ", "2026-27", 42))
+	assert.Equal(t, "LZ/2026-27/01", FormatInvoiceNumber("LZ", "2026-27", 1))
 	assert.Equal(t, "LZ/2026-27/123456", FormatInvoiceNumber("LZ", "2026-27", 123456))
 	// Sequences beyond six digits must not be truncated.
 	assert.Equal(t, "LZ/2026-27/1234567", FormatInvoiceNumber("LZ", "2026-27", 1234567))
