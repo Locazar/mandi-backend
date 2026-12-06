@@ -78,6 +78,7 @@ func NewServerHTTP(authHandler handlerInterface.AuthHandler, middleware mw.Middl
 	leadRequestHandler *handler.LeadRequestHandler,
 	shopActionLogHandler *handler.ShopActionLogHandler,
 	customerWAHandler *handler.CustomerWAHandler,
+	callRequestHandler *handler.CallRequestHandler,
 ) *ServerHTTP {
 
 	engine := gin.New()
@@ -171,6 +172,9 @@ func NewServerHTTP(authHandler handlerInterface.AuthHandler, middleware mw.Middl
 
 	// Public shop interaction log — no auth (customer web app fires these on directions/call/whatsapp/copy)
 	engine.POST("/api/public/shop/action-log", shopActionLogHandler.Record)
+
+	// Public call requests — no auth (OTP verified on the client before submission)
+	engine.POST("/api/public/call-requests", callRequestHandler.Submit)
 
 	// WhatsApp Business webhook — Meta sends GET for verification and POST for messages.
 	// No auth: Meta verifies using the hub.verify_token challenge.
