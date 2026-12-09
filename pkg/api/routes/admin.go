@@ -35,6 +35,7 @@ func AdminRoutes(api *gin.RouterGroup, authHandler handlerInterface.AuthHandler,
 	leadRequestHandler *handler.LeadRequestHandler,
 	shopActionLogHandler *handler.ShopActionLogHandler,
 	customerWAHandler *handler.CustomerWAHandler,
+	posterNudgeAdminHandler *handler.PosterNudgeAdminHandler,
 ) {
 
 	auth := api.Group("/auth")
@@ -630,6 +631,15 @@ func AdminRoutes(api *gin.RouterGroup, authHandler handlerInterface.AuthHandler,
 
 		// Customer onboarding nudges — the same automated, templated sequence
 		// for newly signed-up customers. Sending happens in the in-process ticker.
+		// Poster nudge — daily WhatsApp poster (shop photo + promo text) sent to
+		// 9636980448 for every shop that went active 24–48 h ago.
+		// Actual sending happens in cmd/poster-nudge (Cloud Scheduler).
+		posterNudge := api.Group("/poster-nudge", adminHandler.RequirePermission(domain.PermCanSendNotifications))
+		{
+			posterNudge.GET("/stats", posterNudgeAdminHandler.GetStats)
+			posterNudge.POST("/run-sweep", posterNudgeAdminHandler.RunSweep)
+		}
+
 		customerNudges := api.Group("/customer-nudges", adminHandler.RequirePermission(domain.PermCanSendNotifications))
 		{
 			customerNudges.GET("/templates", customerNudgeHandler.GetTemplates)

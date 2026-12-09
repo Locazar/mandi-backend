@@ -43,6 +43,10 @@ type WAChatRepository interface {
 
 	SaveMessage(ctx context.Context, msg domain.WAMessage) error
 
+	// HasInboundMessage reports whether a message with the given Meta inbound
+	// ID has already been processed. Used to deduplicate webhook retries.
+	HasInboundMessage(ctx context.Context, waMsgID string) (bool, error)
+
 	// FindMessageByOutboundID returns the relayed message whose copy has the
 	// given Meta message ID — used to react to delivery-failure statuses.
 	FindMessageByOutboundID(ctx context.Context, outboundWaMsgID string) (domain.WAMessage, error)

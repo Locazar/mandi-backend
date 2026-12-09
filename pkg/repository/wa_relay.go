@@ -55,6 +55,7 @@ var waRelaySchema = []string{
 	`CREATE INDEX IF NOT EXISTS idx_wa_chats_seller_phone ON wa_chats (seller_phone)`,
 	`CREATE INDEX IF NOT EXISTS idx_wa_messages_chat_id ON wa_messages (chat_id)`,
 	`CREATE INDEX IF NOT EXISTS idx_wa_messages_outbound_wa_msg_id ON wa_messages (outbound_wa_msg_id)`,
+	`CREATE INDEX IF NOT EXISTS idx_wa_messages_wa_msg_id ON wa_messages (wa_msg_id)`,
 }
 
 // EnsureTables runs the schema once per process; later calls are free.
@@ -178,6 +179,16 @@ func (r *waChatRepository) ListChats(ctx context.Context, status string, limit, 
 
 func (r *waChatRepository) SaveMessage(ctx context.Context, msg domain.WAMessage) error {
 	return r.db.WithContext(ctx).Create(&msg).Error
+}
+
+func (r *waChatRepository) HasInboundMessage(ctx context.Context, waMsgID string) (bool, error) {
+	if waMsgID == "" {
+		return false, nil
+	}
+	var count int64
+	err := r.db.WithContext(ctx).Model(&domain.WAMessage{}).
+		Where("wa_msg_id = ?", waMsgID).Count(&count).Error
+	return count > 0, err
 }
 
 func (r *waChatRepository) FindMessageByOutboundID(ctx context.Context, outboundWaMsgID string) (domain.WAMessage, error) {

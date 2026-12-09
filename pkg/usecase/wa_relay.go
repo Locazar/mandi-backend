@@ -140,6 +140,15 @@ func (uc *waChatUseCase) HandleIncoming(ctx context.Context, payload domain.WAWe
 // WhatsApp number is revealed automatically. Numbers they choose to type, or
 // contact cards they share, are relayed as-is unless WA_RELAY_MASK_CONTACTS=true.
 func (uc *waChatUseCase) routeMessage(ctx context.Context, msg domain.WAWHMessage, profileName string) error {
+	// Meta occasionally retries webhook delivery. Deduplicate on the inbound
+	// message ID so the customer never gets two acks for one send.
+	if dup, err := uc.repo.HasInboundMessage(ctx, msg.ID); err != nil {
+		log.Printf("[wa_relay] dedup check failed msg=%s: %v", msg.ID, err)
+	} else if dup {
+		log.Printf("[wa_relay] duplicate webhook delivery skipped msg=%s", msg.ID)
+		return nil
+	}
+
 	body := ""
 	if msg.Text != nil {
 		body = msg.Text.Body

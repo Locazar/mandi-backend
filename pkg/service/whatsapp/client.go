@@ -133,6 +133,28 @@ type errResp struct {
 	} `json:"error"`
 }
 
+// SendImage sends an image message with an optional caption to `to` (E.164 without '+').
+// imageURL must be a publicly accessible https URL.
+func (c *Client) SendImage(to, imageURL, caption string) error {
+	type imageBody struct {
+		Link    string `json:"link"`
+		Caption string `json:"caption,omitempty"`
+	}
+	type sendImageReq struct {
+		MessagingProduct string    `json:"messaging_product"`
+		To               string    `json:"to"`
+		Type             string    `json:"type"`
+		Image            imageBody `json:"image"`
+	}
+	_, err := c.post(sendImageReq{
+		MessagingProduct: "whatsapp",
+		To:               to,
+		Type:             "image",
+		Image:            imageBody{Link: imageURL, Caption: caption},
+	})
+	return err
+}
+
 // SendText sends a plain text message to `to` (E.164 without '+').
 func (c *Client) SendText(to, body string) error {
 	_, err := c.SendTextWithID(to, body)
