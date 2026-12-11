@@ -20,24 +20,27 @@ func BookingRoutes(
 	sellerH *handler.BookingSellerHandler,
 ) {
 	// ── Customer / public ────────────────────────────────────────────────
-	shops := api.Group("/shops")
+	// Everything lives under a dedicated /api/booking namespace so it can never
+	// collide with the existing /api/shops/:admin_id group (gin forbids two
+	// different param names on the same path segment).
+	bk := api.Group("/booking")
 	{
-		shops.GET("/:id/booking-config", publicH.GetShopBookingConfig)
-		shops.GET("/:id/booking-services", publicH.ListShopServices)
-		shops.GET("/:id/availability", publicH.GetAvailability)
-	}
+		bk.GET("/shops/:shop_id/config", publicH.GetShopBookingConfig)
+		bk.GET("/shops/:shop_id/services", publicH.ListShopServices)
+		bk.GET("/shops/:shop_id/availability", publicH.GetAvailability)
 
-	// Create endpoints accept an optional customer token (AuthenticateUser also
-	// admits admins); customer_id is read from context when present.
-	api.POST("/bookings", mw.AuthenticateUser(), publicH.CreateBooking)
-	api.POST("/bookings/token", mw.AuthenticateUser(), publicH.CreateToken)
+		// Create endpoints accept an optional customer token (AuthenticateUser
+		// also admits admins); customer_id is read from context when present.
+		bk.POST("/create", mw.AuthenticateUser(), publicH.CreateBooking)
+		bk.POST("/token", mw.AuthenticateUser(), publicH.CreateToken)
 
-	// Public status page by code — no auth (unguessable base62 code).
-	pub := api.Group("/public/b")
-	{
-		pub.GET("/:code", publicH.GetStatus)
-		pub.POST("/:code/cancel", publicH.CancelByCode)
-		pub.POST("/:code/checkin", publicH.CheckinByCode)
+		// Public status page by code — no auth (unguessable base62 code).
+		pub := bk.Group("/public/b")
+		{
+			pub.GET("/:code", publicH.GetStatus)
+			pub.POST("/:code/cancel", publicH.CancelByCode)
+			pub.POST("/:code/checkin", publicH.CheckinByCode)
+		}
 	}
 
 	// ── Seller ───────────────────────────────────────────────────────────

@@ -49,7 +49,7 @@ func bookingErrStatus(err error) int {
 
 // GetShopBookingConfig returns the customer-safe resolved config subset.
 func (h *BookingPublicHandler) GetShopBookingConfig(c *gin.Context) {
-	shopID := c.Param("id")
+	shopID := c.Param("shop_id")
 	cfg, err := h.config.Resolve(c.Request.Context(), interfaces.ConfigScope{ShopID: shopID})
 	if err != nil {
 		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to resolve config", err, nil)
@@ -69,7 +69,7 @@ func (h *BookingPublicHandler) GetShopBookingConfig(c *gin.Context) {
 
 // ListShopServices returns a shop's active bookable services.
 func (h *BookingPublicHandler) ListShopServices(c *gin.Context) {
-	shopID := c.Param("id")
+	shopID := c.Param("shop_id")
 	svcs, err := h.admin.ListServices(c.Request.Context(), shopID, true)
 	if err != nil {
 		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to list services", err, nil)
@@ -80,7 +80,7 @@ func (h *BookingPublicHandler) ListShopServices(c *gin.Context) {
 
 // GetAvailability returns SLOT availability for a shop/service/date.
 func (h *BookingPublicHandler) GetAvailability(c *gin.Context) {
-	shopID := c.Param("id")
+	shopID := c.Param("shop_id")
 	dateStr := c.Query("date")
 	date, err := time.Parse("2006-01-02", dateStr)
 	if err != nil {

@@ -1,0 +1,39 @@
+package routes
+
+import (
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/rohit221990/mandi-backend/pkg/api/handler"
+	"github.com/rohit221990/mandi-backend/pkg/api/middleware"
+)
+
+// TestBookingRoutes_NoGinConflict registers the booking routes alongside the
+// existing neighbouring routes that share a path prefix, and asserts gin does
+// not panic on a route/param conflict at registration time (a startup crash).
+func TestBookingRoutes_NoGinConflict(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("booking route registration panicked: %v", r)
+		}
+	}()
+
+	engine := gin.New()
+	api := engine.Group("/api")
+	dummy := func(c *gin.Context) {}
+
+	// Replicate the real neighbouring registrations that could collide.
+	api.Group("/shops").GET("/:admin_id/products", dummy)           // UserRoutes
+	api.Group("/rewards").GET("/shops/:shop_id/eligibility", dummy) // RewardRoutes
+	api.Group("/seller").POST("/jobs", dummy)                       // SellerRoutes (AuthenticateUser)
+	api.GET("/public/shops", dummy)                                 // UserRoutes public
+	engine.POST("/api/public/shop/action-log", dummy)               // server.go public
+
+	// Register the actual booking routes (nil deps — handlers are never invoked,
+	// only their method values are attached to the tree).
+	mw := middleware.NewMiddleware(nil)
+	pub := handler.NewBookingPublicHandler(nil, nil, nil)
+	sel := handler.NewBookingSellerHandler(nil, nil, nil)
+	BookingRoutes(api, mw, pub, sel)
+}
