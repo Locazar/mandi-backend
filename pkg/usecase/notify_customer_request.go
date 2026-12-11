@@ -32,6 +32,14 @@ func (uc *notifyCustomerRequestUseCase) List(ctx context.Context, actioned *bool
 	return uc.repo.List(ctx, actioned)
 }
 
+func (uc *notifyCustomerRequestUseCase) GetByID(ctx context.Context, id string) (domain.NotifyCustomerRequest, error) {
+	return uc.repo.GetByID(ctx, id)
+}
+
+func (uc *notifyCustomerRequestUseCase) PendingCount(ctx context.Context) (int64, error) {
+	return uc.repo.PendingCount(ctx)
+}
+
 func (uc *notifyCustomerRequestUseCase) MarkActioned(ctx context.Context, id string, note string) error {
 	return uc.repo.MarkActioned(ctx, id, note)
 }

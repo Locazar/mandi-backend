@@ -1,0 +1,337 @@
+package handler
+
+import (
+	"net/http"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/rohit221990/mandi-backend/pkg/api/handler/response"
+	"github.com/rohit221990/mandi-backend/pkg/domain"
+	"github.com/rohit221990/mandi-backend/pkg/usecase/interfaces"
+)
+
+// BookingSellerHandler serves the seller-facing booking endpoints. The shop is
+// resolved from the authenticated admin (seller).
+type BookingSellerHandler struct {
+	admin   interfaces.BookingAdminUseCase
+	config  interfaces.BookingConfigUseCase
+	booking interfaces.BookingUseCase
+}
+
+func NewBookingSellerHandler(
+	admin interfaces.BookingAdminUseCase,
+	config interfaces.BookingConfigUseCase,
+	booking interfaces.BookingUseCase,
+) *BookingSellerHandler {
+	return &BookingSellerHandler{admin: admin, config: config, booking: booking}
+}
+
+// shopID resolves the authenticated seller's shop, writing an error response and
+// returning ok=false if it cannot be determined.
+func (h *BookingSellerHandler) shopID(c *gin.Context) (string, bool) {
+	adminID := c.GetString("userId")
+	if adminID == "" {
+		response.ErrorResponse(c, http.StatusUnauthorized, "Unauthenticated", nil, nil)
+		return "", false
+	}
+	shopID, err := h.admin.ShopIDForAdmin(c.Request.Context(), adminID)
+	if err != nil || shopID == "" {
+		response.ErrorResponse(c, http.StatusNotFound, "No shop found for this seller", err, nil)
+		return "", false
+	}
+	return shopID, true
+}
+
+// GetSettings returns the resolved shop config and the seller-editable catalog.
+func (h *BookingSellerHandler) GetSettings(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok {
+		return
+	}
+	cfg, err := h.config.Resolve(c.Request.Context(), interfaces.ConfigScope{ShopID: shopID})
+	if err != nil {
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to resolve config", err, nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "Booking settings", gin.H{
+		"resolved":      cfg,
+		"editable_keys": h.config.SellerEditableKeys(),
+	})
+}
+
+type putSettingsRequest struct {
+	Values map[string]any `json:"values" binding:"required"`
+}
+
+// PutSettings validates and persists shop-level config overrides.
+func (h *BookingSellerHandler) PutSettings(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok {
+		return
+	}
+	var req putSettingsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.ErrorResponse(c, http.StatusBadRequest, "Validation failed", err, nil)
+		return
+	}
+	if err := h.config.SetOverride(c.Request.Context(), domain.ConfigLevelShop, shopID, req.Values, c.GetString("userId")); err != nil {
+		response.ErrorResponse(c, http.StatusBadRequest, "Invalid settings", err, nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "Settings saved")
+}
+
+// ListServices lists all of the shop's bookable services (active + inactive).
+func (h *BookingSellerHandler) ListServices(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok {
+		return
+	}
+	svcs, err := h.admin.ListServices(c.Request.Context(), shopID, false)
+	if err != nil {
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to list services", err, nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "Services", svcs)
+}
+
+type enableServiceRequest struct {
+	SubCategoryID   string `json:"sub_category_id" binding:"required"`
+	Name            string `json:"name"`
+	Mode            string `json:"mode" binding:"required"`
+	MenuDurationMin int    `json:"menu_duration_min"`
+	PriceMinor      int64  `json:"price_minor"`
+	Location        string `json:"location"`
+	Active          bool   `json:"active"`
+}
+
+// EnableService toggles a sub-category into appointment scheduling.
+func (h *BookingSellerHandler) EnableService(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok {
+		return
+	}
+	var req enableServiceRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.ErrorResponse(c, http.StatusBadRequest, "Validation failed", err, nil)
+		return
+	}
+	svc, err := h.admin.EnableService(c.Request.Context(), interfaces.EnableServiceInput{
+		ShopID:          shopID,
+		SubCategoryID:   req.SubCategoryID,
+		Name:            req.Name,
+		Mode:            domain.BookingMode(req.Mode),
+		MenuDurationMin: req.MenuDurationMin,
+		PriceMinor:      req.PriceMinor,
+		Location:        domain.ServiceLocation(req.Location),
+		Active:          req.Active,
+	})
+	if err != nil {
+		response.ErrorResponse(c, http.StatusBadRequest, "Failed to save service", err, nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "Service saved", svc)
+}
+
+// ListResources lists the shop's resources.
+func (h *BookingSellerHandler) ListResources(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok {
+		return
+	}
+	res, err := h.admin.ListResources(c.Request.Context(), shopID, false)
+	if err != nil {
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to list resources", err, nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "Resources", res)
+}
+
+type upsertResourceRequest struct {
+	ID         string   `json:"id"`
+	Type       string   `json:"type" binding:"required"`
+	Name       string   `json:"name" binding:"required"`
+	ServiceIDs []string `json:"service_ids"`
+	Capacity   int      `json:"capacity"`
+	Active     *bool    `json:"active"`
+}
+
+// UpsertResource creates or updates a resource.
+func (h *BookingSellerHandler) UpsertResource(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok {
+		return
+	}
+	var req upsertResourceRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.ErrorResponse(c, http.StatusBadRequest, "Validation failed", err, nil)
+		return
+	}
+	active := true
+	if req.Active != nil {
+		active = *req.Active
+	}
+	capacity := req.Capacity
+	if capacity <= 0 {
+		capacity = 1
+	}
+	res := &domain.BookingResource{
+		ID:         req.ID,
+		ShopID:     shopID,
+		Type:       domain.ResourceType(req.Type),
+		Name:       req.Name,
+		ServiceIDs: req.ServiceIDs,
+		Capacity:   capacity,
+		Active:     active,
+	}
+	if err := h.admin.UpsertResource(c.Request.Context(), res); err != nil {
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to save resource", err, nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "Resource saved", res)
+}
+
+type availabilityRuleRequest struct {
+	Scope     string `json:"scope" binding:"required"` // SHOP | RESOURCE
+	RefID     string `json:"ref_id"`
+	Weekday   int    `json:"weekday"`
+	OpenTime  string `json:"open_time" binding:"required"`
+	CloseTime string `json:"close_time" binding:"required"`
+}
+
+// SetAvailabilityRule adds a weekly working-hours rule.
+func (h *BookingSellerHandler) SetAvailabilityRule(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok {
+		return
+	}
+	var req availabilityRuleRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.ErrorResponse(c, http.StatusBadRequest, "Validation failed", err, nil)
+		return
+	}
+	refID := req.RefID
+	if req.Scope == "SHOP" {
+		refID = shopID
+	}
+	rule := &domain.AvailabilityRule{
+		Scope:     req.Scope,
+		RefID:     refID,
+		Weekday:   req.Weekday,
+		OpenTime:  req.OpenTime,
+		CloseTime: req.CloseTime,
+	}
+	if err := h.admin.UpsertAvailabilityRule(c.Request.Context(), shopID, rule); err != nil {
+		response.ErrorResponse(c, http.StatusBadRequest, "Failed to save availability", err, nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "Availability saved", rule)
+}
+
+// ListBookings returns the shop's bookings for a date (default today).
+func (h *BookingSellerHandler) ListBookings(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok {
+		return
+	}
+	// Resolve the shop's timezone so the default "today" boundary matches the
+	// shop's local day, not UTC.
+	loc := time.UTC
+	if cfg, err := h.config.Resolve(c.Request.Context(), interfaces.ConfigScope{ShopID: shopID}); err == nil {
+		if l, lerr := time.LoadLocation(cfg.String("booking.timezone")); lerr == nil {
+			loc = l
+		}
+	}
+	dateStr := c.Query("date")
+	var day time.Time
+	if dateStr == "" {
+		now := time.Now().In(loc)
+		day = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+	} else {
+		d, err := time.ParseInLocation("2006-01-02", dateStr, loc)
+		if err != nil {
+			response.ErrorResponse(c, http.StatusBadRequest, "Invalid date (YYYY-MM-DD)", err, nil)
+			return
+		}
+		day = d
+	}
+	bookings, err := h.admin.ListShopBookings(c.Request.Context(), shopID, day, day.AddDate(0, 0, 1))
+	if err != nil {
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to list bookings", err, nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "Bookings", bookings)
+}
+
+type createWalkInRequest struct {
+	ServiceIDs []string `json:"service_ids" binding:"required"`
+	ResourceID string   `json:"resource_id"`
+	Start      string   `json:"start" binding:"required"`
+	Name       string   `json:"name"`
+	Phone      string   `json:"phone"`
+}
+
+// CreateWalkIn creates a walk-in/phone booking on behalf of a customer.
+func (h *BookingSellerHandler) CreateWalkIn(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok {
+		return
+	}
+	var req createWalkInRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.ErrorResponse(c, http.StatusBadRequest, "Validation failed", err, nil)
+		return
+	}
+	start, err := time.Parse(time.RFC3339, req.Start)
+	if err != nil {
+		response.ErrorResponse(c, http.StatusBadRequest, "Invalid start time (RFC3339)", err, nil)
+		return
+	}
+	b, err := h.booking.CreateBooking(c.Request.Context(), interfaces.CreateBookingInput{
+		ShopID:        shopID,
+		ServiceIDs:    req.ServiceIDs,
+		ResourceID:    req.ResourceID,
+		Start:         start.UTC(),
+		CustomerName:  req.Name,
+		CustomerPhone: req.Phone,
+		Source:        domain.BookingSourceWalkIn,
+	})
+	if err != nil {
+		response.ErrorResponse(c, bookingErrStatus(err), "Failed to create walk-in", err, nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusCreated, "Walk-in created", b)
+}
+
+// sellerActionStatus maps a seller action path segment to a target status.
+var sellerActionStatus = map[string]domain.BookingStatus{
+	"accept":  domain.BookingConfirmed,
+	"decline": domain.BookingDeclined,
+	"checkin": domain.BookingCheckedIn,
+	"start":   domain.BookingInService,
+	"done":    domain.BookingCompleted,
+	"no-show": domain.BookingNoShow,
+	"cancel":  domain.BookingCancelledBySeller,
+}
+
+// BookingAction applies a seller action (accept/decline/start/done/no-show/...).
+func (h *BookingSellerHandler) BookingAction(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok {
+		return
+	}
+	id := c.Param("id")
+	action := c.Param("action")
+	to, known := sellerActionStatus[action]
+	if !known {
+		response.ErrorResponse(c, http.StatusBadRequest, "Unknown action", nil, nil)
+		return
+	}
+	// requireShopID scopes the transition to the caller's shop (no cross-tenant).
+	b, err := h.booking.Transition(c.Request.Context(), id, shopID, to, domain.ActorSeller, action)
+	if err != nil {
+		response.ErrorResponse(c, bookingErrStatus(err), "Failed to update booking", err, nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "Booking updated", b)
+}

@@ -45,6 +45,23 @@ func (r *notifyCustomerRequestRepository) List(ctx context.Context, actioned *bo
 	return requests, nil
 }
 
+func (r *notifyCustomerRequestRepository) GetByID(ctx context.Context, id string) (domain.NotifyCustomerRequest, error) {
+	var req domain.NotifyCustomerRequest
+	if err := r.db.WithContext(ctx).Where("id = ?", id).First(&req).Error; err != nil {
+		return req, fmt.Errorf("notify customer request not found: %w", err)
+	}
+	return req, nil
+}
+
+func (r *notifyCustomerRequestRepository) PendingCount(ctx context.Context) (int64, error) {
+	var count int64
+	if err := r.db.WithContext(ctx).Model(&domain.NotifyCustomerRequest{}).
+		Where("is_actioned = false").Count(&count).Error; err != nil {
+		return 0, fmt.Errorf("failed to count pending notify customer requests: %w", err)
+	}
+	return count, nil
+}
+
 func (r *notifyCustomerRequestRepository) MarkActioned(ctx context.Context, id string, note string) error {
 	result := r.db.WithContext(ctx).Model(&domain.NotifyCustomerRequest{}).
 		Where("id = ?", id).

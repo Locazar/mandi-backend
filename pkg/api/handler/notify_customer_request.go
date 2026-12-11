@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"net/http"
 	"strings"
@@ -10,16 +11,46 @@ import (
 	"github.com/rohit221990/mandi-backend/pkg/api/handler/request"
 	"github.com/rohit221990/mandi-backend/pkg/api/handler/response"
 	"github.com/rohit221990/mandi-backend/pkg/domain"
+	repoInterfaces "github.com/rohit221990/mandi-backend/pkg/repository/interfaces"
+	"github.com/rohit221990/mandi-backend/pkg/service/whatsapp"
 	"github.com/rohit221990/mandi-backend/pkg/usecase/interfaces"
 )
 
 type NotifyCustomerRequestHandler struct {
 	uc             interfaces.NotifyCustomerRequestUseCase
 	notificationUC interfaces.NotificationUseCase
+	userRepo       repoInterfaces.UserRepository
+	adminRepo      repoInterfaces.AdminRepository
+	waClient       *whatsapp.Client
 }
 
-func NewNotifyCustomerRequestHandler(uc interfaces.NotifyCustomerRequestUseCase, notificationUC interfaces.NotificationUseCase) *NotifyCustomerRequestHandler {
-	return &NotifyCustomerRequestHandler{uc: uc, notificationUC: notificationUC}
+func NewNotifyCustomerRequestHandler(
+	uc interfaces.NotifyCustomerRequestUseCase,
+	notificationUC interfaces.NotificationUseCase,
+	userRepo repoInterfaces.UserRepository,
+	adminRepo repoInterfaces.AdminRepository,
+	waClient *whatsapp.Client,
+) *NotifyCustomerRequestHandler {
+	return &NotifyCustomerRequestHandler{
+		uc:             uc,
+		notificationUC: notificationUC,
+		userRepo:       userRepo,
+		adminRepo:      adminRepo,
+		waClient:       waClient,
+	}
+}
+
+// toE164IN formats a 10-digit Indian phone number to E.164 (91xxxxxxxxxx).
+// If it already starts with "91" and is 12 digits, it is returned as-is.
+func toE164IN(phone string) string {
+	phone = strings.TrimSpace(phone)
+	if len(phone) == 10 {
+		return "91" + phone
+	}
+	if strings.HasPrefix(phone, "+91") && len(phone) == 13 {
+		return phone[1:]
+	}
+	return phone
 }
 
 // Submit is called by the seller app when the seller taps "Notify Customer".
@@ -117,7 +148,8 @@ func (h *NotifyCustomerRequestHandler) List(ctx *gin.Context) {
 	response.SuccessResponse(ctx, http.StatusOK, "Notification requests fetched", requests)
 }
 
-// MarkActioned marks a request as handled by admin.
+// MarkActioned marks a request as handled by admin and sends a WhatsApp
+// message to the customer with the seller's phone number so they can connect.
 // PATCH /api/admin/notify-customer-requests/:id/action
 func (h *NotifyCustomerRequestHandler) MarkActioned(ctx *gin.Context) {
 	id := ctx.Param("id")
@@ -126,10 +158,80 @@ func (h *NotifyCustomerRequestHandler) MarkActioned(ctx *gin.Context) {
 	}
 	_ = ctx.ShouldBindJSON(&body)
 
-	if err := h.uc.MarkActioned(ctx.Request.Context(), id, body.Note); err != nil {
+	rctx := ctx.Request.Context()
+
+	// Best-effort: send WA to customer before marking actioned.
+	if h.waClient != nil {
+		h.sendSellerContactToCustomer(rctx, id)
+	}
+
+	if err := h.uc.MarkActioned(rctx, id, body.Note); err != nil {
 		response.ErrorResponse(ctx, http.StatusInternalServerError, "Failed to update request", err, nil)
 		return
 	}
 
 	response.SuccessResponse(ctx, http.StatusOK, "Request marked as actioned")
+}
+
+// sendSellerContactToCustomer looks up the notify-customer-request, finds
+// the customer's phone and the seller's shop phone, then sends a WhatsApp
+// message to the customer. All failures are logged and swallowed — the
+// MarkActioned flow must not break if WA is unavailable.
+func (h *NotifyCustomerRequestHandler) sendSellerContactToCustomer(ctx context.Context, id string) {
+	req, err := h.uc.GetByID(ctx, id)
+	if err != nil {
+		log.Printf("[NotifyCustomerRequest] WA send skipped: cannot fetch request %s: %v", id, err)
+		return
+	}
+	if req.CustomerID == "" || req.ShopID == "" {
+		return
+	}
+
+	user, err := h.userRepo.FindUserByUserID(ctx, req.CustomerID)
+	if err != nil || user.Phone == "" {
+		log.Printf("[NotifyCustomerRequest] WA send skipped: cannot find customer phone for user %s: %v", req.CustomerID, err)
+		return
+	}
+
+	shop, err := h.adminRepo.GetShopByID(ctx, req.ShopID)
+	if err != nil || shop.Phone == "" {
+		log.Printf("[NotifyCustomerRequest] WA send skipped: cannot find shop phone for shop %s: %v", req.ShopID, err)
+		return
+	}
+
+	customerPhone := toE164IN(user.Phone)
+	sellerPhone := shop.Phone
+	shopName := shop.ShopName
+	productName := req.ProductName
+
+	msg := fmt.Sprintf(
+		"Hi %s! Your enquiry has been reviewed by our team.\n\nYou can connect directly with the seller:\n📞 *%s*\nShop: *%s*",
+		req.CustomerName, sellerPhone, shopName,
+	)
+	if productName != "" {
+		msg = fmt.Sprintf(
+			"Hi %s! Your enquiry about *%s* has been reviewed by our team.\n\nYou can connect directly with the seller:\n📞 *%s*\nShop: *%s*",
+			req.CustomerName, productName, sellerPhone, shopName,
+		)
+	}
+
+	if err := h.waClient.SendText(customerPhone, msg); err != nil {
+		log.Printf("[NotifyCustomerRequest] WA send failed for customer %s: %v", customerPhone, err)
+	} else {
+		log.Printf("[NotifyCustomerRequest] WA sent to customer %s for request %s", customerPhone, id)
+	}
+}
+
+// BadgeCounts returns pending counts for badge pills on the admin portal nav.
+// GET /api/admin/badge-counts
+func (h *NotifyCustomerRequestHandler) BadgeCounts(ctx *gin.Context) {
+	pendingCount, err := h.uc.PendingCount(ctx.Request.Context())
+	if err != nil {
+		log.Printf("[BadgeCounts] pending count error: %v", err)
+		pendingCount = 0
+	}
+
+	response.SuccessResponse(ctx, http.StatusOK, "Badge counts fetched", gin.H{
+		"notify_customer_requests": pendingCount,
+	})
 }

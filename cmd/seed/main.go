@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"os"
@@ -10,7 +11,11 @@ import (
 	"github.com/rohit221990/mandi-backend/pkg/config"
 	"github.com/rohit221990/mandi-backend/pkg/db"
 	"github.com/rohit221990/mandi-backend/pkg/domain"
+	"github.com/rohit221990/mandi-backend/pkg/repository"
+	svcbooking "github.com/rohit221990/mandi-backend/pkg/service/booking"
+	"github.com/rohit221990/mandi-backend/pkg/usecase"
 	"github.com/rohit221990/mandi-backend/pkg/utils"
+	"gorm.io/gorm"
 )
 
 // platformAdmins are the internal ops accounts seeded into the DB.
@@ -121,5 +126,51 @@ func main() {
 	}
 	fmt.Println("baseline_seed.sql applied.")
 
+	seedBooking(database)
+
 	os.Exit(0)
+}
+
+// seedBooking mirrors the booking config catalog into booking_config_keys and
+// applies CATEGORY-level template overrides to matching category rows (spec
+// §3.3). Idempotent: unmatched categories are skipped; re-runs overwrite the
+// same CATEGORY override rows. Non-fatal — booking runs off platform defaults
+// even if this is skipped.
+func seedBooking(database *gorm.DB) {
+	ctx := context.Background()
+	configRepo := repository.NewBookingConfigRepository(database)
+	configUC := usecase.NewBookingConfigUseCase(configRepo)
+
+	if err := configUC.SyncCatalog(ctx); err != nil {
+		log.Printf("WARN [booking seed]: catalog sync failed: %v", err)
+	} else {
+		fmt.Println("booking config catalog mirrored into booking_config_keys.")
+	}
+
+	type cat struct {
+		ID   string
+		Name string
+	}
+	var cats []cat
+	if err := database.WithContext(ctx).
+		Raw(`SELECT id, name FROM categories WHERE is_active = TRUE`).Scan(&cats).Error; err != nil {
+		log.Printf("WARN [booking seed]: could not load categories: %v", err)
+		return
+	}
+
+	applied, skipped := 0, 0
+	for _, c := range cats {
+		tmpl, ok := svcbooking.MatchTemplate(c.Name)
+		if !ok {
+			skipped++
+			continue
+		}
+		if err := configUC.SetOverride(ctx, domain.ConfigLevelCategory, c.ID, tmpl.Overrides, "seed"); err != nil {
+			log.Printf("WARN [booking seed]: category %s (%s) template %q failed: %v", c.ID, c.Name, tmpl.Name, err)
+			continue
+		}
+		fmt.Printf("  BOOKING TEMPLATE  %-24s -> %s\n", c.Name, tmpl.Name)
+		applied++
+	}
+	fmt.Printf("booking category templates applied: %d, skipped: %d\n", applied, skipped)
 }

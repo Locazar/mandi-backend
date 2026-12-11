@@ -781,6 +781,9 @@ func AdminRoutes(api *gin.RouterGroup, authHandler handlerInterface.AuthHandler,
 		}
 	}
 
+	// Badge counts for admin portal nav pills (all DB-backed counts in one call).
+	api.GET("/badge-counts", middleware.AuthenticateAdmin(), notifyCustomerRequestHandler.BadgeCounts)
+
 	// Notify-customer requests: sellers submit on completed/rejected deals;
 	// admin portal lists and actions them.
 	// POST is behind AuthenticateUser (sellers submit); GET/PATCH are admin-only.

@@ -159,6 +159,11 @@ func InitializeApi(cfg config.Config) (*http.ServerHTTP, error) {
 		repository.NewSubscriptionExpiredNudgeRepository,
 		repository.NewLeadRequestRepository,
 
+		// booking & appointment system (additive, isolated)
+		repository.NewBookingConfigRepository,
+		repository.NewBookingServiceRepository,
+		repository.NewBookingRepository,
+
 		//usecase — constructors that return interface directly need no Bind;
 		//          constructors that return *concrete need Bind
 		usecase.NewAuthUseCase,
@@ -194,6 +199,12 @@ func InitializeApi(cfg config.Config) (*http.ServerHTTP, error) {
 		usecase.NewSubscriptionExpiryNudgeUseCase,
 		usecase.NewSubscriptionExpiredNudgeUseCase,
 		usecase.NewLeadRequestUseCase,
+
+		// booking & appointment system
+		usecase.NewBookingConfigUseCase,
+		usecase.NewBookingAdminUseCase,
+		usecase.NewBookingUseCase,
+
 		// handler
 		handler.NewAdminHandler,
 		handler.NewUserHandler,
@@ -252,6 +263,10 @@ func InitializeApi(cfg config.Config) (*http.ServerHTTP, error) {
 
 		handler.NewInvoiceHandler,
 		handler.NewLeadRequestHandler,
+
+		// booking & appointment system
+		handler.NewBookingPublicHandler,
+		handler.NewBookingSellerHandler,
 
 		http.NewServerHTTP,
 	)

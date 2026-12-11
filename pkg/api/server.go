@@ -80,6 +80,8 @@ func NewServerHTTP(authHandler handlerInterface.AuthHandler, middleware mw.Middl
 	customerWAHandler *handler.CustomerWAHandler,
 	callRequestHandler *handler.CallRequestHandler,
 	posterNudgeAdminHandler *handler.PosterNudgeAdminHandler,
+	bookingPublicHandler *handler.BookingPublicHandler,
+	bookingSellerHandler *handler.BookingSellerHandler,
 ) *ServerHTTP {
 
 	engine := gin.New()
@@ -164,6 +166,9 @@ func NewServerHTTP(authHandler handlerInterface.AuthHandler, middleware mw.Middl
 		productHandler, paymentHandler, orderHandler, couponHandler, offerHandler, stockHandler, branHandler, promotionHandler, fcmTokenHandler, notificationHandler, alertHandler, uiHandler, alertTemplateHandler,
 		jobHandler, jobCategoryHandler, platformUserHandler, mobileAuthHandler, sellerGuideHandler, invoiceHandler, onboardingNudgeHandler, customerNudgeHandler, verificationNotificationHandler, appUpdateConfigHandler, districtNudgeHandler, subscriptionExpiryNudgeHandler, subscriptionExpiredNudgeHandler, notifyCustomerRequestHandler, shopProductEnquiryHandler, waRelayHandler, leadRequestHandler, shopActionLogHandler, customerWAHandler, posterNudgeAdminHandler)
 	routes.UIRoutes(engine.Group("/api/web"), middleware, uiHandler)
+
+	// Booking & appointment system (additive, isolated — BOOKING_PLAN.md).
+	routes.BookingRoutes(engine.Group("/api"), middleware, bookingPublicHandler, bookingSellerHandler)
 
 	// Public shop-product enquiry — no auth (website visitors submit from shop profile pages)
 	engine.POST("/api/public/shop-product-enquiries", shopProductEnquiryHandler.Submit)

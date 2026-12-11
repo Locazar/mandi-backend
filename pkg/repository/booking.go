@@ -1,0 +1,311 @@
+package repository
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/rohit221990/mandi-backend/pkg/domain"
+	repointerfaces "github.com/rohit221990/mandi-backend/pkg/repository/interfaces"
+	"gorm.io/gorm"
+)
+
+// ── Services / resources / availability / duration ──────────────────────────
+
+type bookingServiceRepository struct {
+	db *gorm.DB
+}
+
+func NewBookingServiceRepository(db *gorm.DB) repointerfaces.BookingServiceRepository {
+	return &bookingServiceRepository{db: db}
+}
+
+func (r *bookingServiceRepository) CreateService(ctx context.Context, s *domain.BookingService) error {
+	if s.ID == "" {
+		s.ID = domain.NewID(domain.PrefixBookingService)
+	}
+	return r.db.WithContext(ctx).Create(s).Error
+}
+
+func (r *bookingServiceRepository) UpdateService(ctx context.Context, s *domain.BookingService) error {
+	return r.db.WithContext(ctx).Model(&domain.BookingService{}).Where("id = ?", s.ID).Updates(map[string]any{
+		"name":                       s.Name,
+		"mode":                       s.Mode,
+		"menu_duration_min":          s.MenuDurationMin,
+		"price_display_amount_minor": s.PriceDisplayAmountMinor,
+		"price_display_currency":     s.PriceDisplayCurrency,
+		"required_resource_type":     s.RequiredResourceType,
+		"location":                   s.Location,
+		"active":                     s.Active,
+		"sort_order":                 s.SortOrder,
+	}).Error
+}
+
+func (r *bookingServiceRepository) GetService(ctx context.Context, id string) (*domain.BookingService, error) {
+	var s domain.BookingService
+	if err := r.db.WithContext(ctx).Where("id = ?", id).First(&s).Error; err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
+func (r *bookingServiceRepository) ListServicesByShop(ctx context.Context, shopID string, activeOnly bool) ([]domain.BookingService, error) {
+	var out []domain.BookingService
+	q := r.db.WithContext(ctx).Where("shop_id = ?", shopID)
+	if activeOnly {
+		q = q.Where("active = ?", true)
+	}
+	if err := q.Order("sort_order ASC").Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (r *bookingServiceRepository) GetServiceByShopSubCategory(ctx context.Context, shopID, subCategoryID string) (*domain.BookingService, error) {
+	var s domain.BookingService
+	err := r.db.WithContext(ctx).Where("shop_id = ? AND sub_category_id = ?", shopID, subCategoryID).First(&s).Error
+	if err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
+func (r *bookingServiceRepository) CreateResource(ctx context.Context, res *domain.BookingResource) error {
+	if res.ID == "" {
+		res.ID = domain.NewID(domain.PrefixBookingResource)
+	}
+	return r.db.WithContext(ctx).Create(res).Error
+}
+
+func (r *bookingServiceRepository) UpdateResource(ctx context.Context, res *domain.BookingResource) error {
+	// Scope by shop_id so a seller can only update their own shop's resources.
+	result := r.db.WithContext(ctx).Model(&domain.BookingResource{}).
+		Where("id = ? AND shop_id = ?", res.ID, res.ShopID).Updates(map[string]any{
+		"type":        res.Type,
+		"name":        res.Name,
+		"service_ids": res.ServiceIDs,
+		"capacity":    res.Capacity,
+		"active":      res.Active,
+	})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+func (r *bookingServiceRepository) ListResourcesByShop(ctx context.Context, shopID string, activeOnly bool) ([]domain.BookingResource, error) {
+	var out []domain.BookingResource
+	q := r.db.WithContext(ctx).Where("shop_id = ?", shopID)
+	if activeOnly {
+		q = q.Where("active = ?", true)
+	}
+	if err := q.Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (r *bookingServiceRepository) ListAvailabilityRules(ctx context.Context, scope, refID string) ([]domain.AvailabilityRule, error) {
+	var out []domain.AvailabilityRule
+	if err := r.db.WithContext(ctx).Where("scope = ? AND ref_id = ?", scope, refID).Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (r *bookingServiceRepository) ListAvailabilityExceptions(ctx context.Context, scope, refID string, date time.Time) ([]domain.AvailabilityException, error) {
+	var out []domain.AvailabilityException
+	if err := r.db.WithContext(ctx).
+		Where("scope = ? AND ref_id = ? AND date = ?", scope, refID, date.Format("2006-01-02")).
+		Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (r *bookingServiceRepository) UpsertAvailabilityRule(ctx context.Context, rule *domain.AvailabilityRule) error {
+	if rule.ID == "" {
+		rule.ID = domain.NewID(domain.PrefixBookingAvailRule)
+	}
+	return r.db.WithContext(ctx).Create(rule).Error
+}
+
+func (r *bookingServiceRepository) UpsertAvailabilityException(ctx context.Context, exc *domain.AvailabilityException) error {
+	if exc.ID == "" {
+		exc.ID = domain.NewID(domain.PrefixBookingAvailExc)
+	}
+	return r.db.WithContext(ctx).Create(exc).Error
+}
+
+func (r *bookingServiceRepository) GetDurationStat(ctx context.Context, resourceID, serviceID string) (*domain.DurationStat, error) {
+	var s domain.DurationStat
+	err := r.db.WithContext(ctx).Where("resource_id = ? AND service_id = ?", resourceID, serviceID).First(&s).Error
+	if err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
+func (r *bookingServiceRepository) UpsertDurationStat(ctx context.Context, stat *domain.DurationStat) error {
+	return r.db.WithContext(ctx).Save(stat).Error
+}
+
+func (r *bookingServiceRepository) GetShopIDByAdminID(ctx context.Context, adminID string) (string, error) {
+	var shopID string
+	err := r.db.WithContext(ctx).Raw(
+		`SELECT id FROM shop_details WHERE admin_id = $1 AND deleted_at IS NULL LIMIT 1`, adminID,
+	).Scan(&shopID).Error
+	if err != nil {
+		return "", err
+	}
+	if shopID == "" {
+		return "", gorm.ErrRecordNotFound
+	}
+	return shopID, nil
+}
+
+func (r *bookingServiceRepository) GetCategoryIDBySubCategory(ctx context.Context, subCategoryID string) (string, error) {
+	var categoryID string
+	err := r.db.WithContext(ctx).Raw(
+		`SELECT category_id FROM sub_categories WHERE id = $1 LIMIT 1`, subCategoryID,
+	).Scan(&categoryID).Error
+	return categoryID, err
+}
+
+// ── Bookings + events ───────────────────────────────────────────────────────
+
+type bookingRepository struct {
+	db *gorm.DB
+}
+
+func NewBookingRepository(db *gorm.DB) repointerfaces.BookingRepository {
+	return &bookingRepository{db: db}
+}
+
+// pgCode returns the SQLSTATE of a Postgres error, or "" if err is not one.
+func pgCode(err error) string {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code
+	}
+	return ""
+}
+
+func (r *bookingRepository) CreateBooking(ctx context.Context, b *domain.Booking) error {
+	if b.ID == "" {
+		b.ID = domain.NewID(domain.PrefixBooking)
+	}
+	err := r.db.WithContext(ctx).Create(b).Error
+	switch pgCode(err) {
+	case "23P01": // exclusion_violation → resource/time overlap
+		return repointerfaces.ErrBookingOverlap{Err: err}
+	case "23505": // unique_violation → duplicate code or queue token
+		return repointerfaces.ErrBookingDuplicate{Err: err}
+	}
+	return err
+}
+
+func (r *bookingRepository) GetBookingByID(ctx context.Context, id string) (*domain.Booking, error) {
+	var b domain.Booking
+	if err := r.db.WithContext(ctx).Where("id = ?", id).First(&b).Error; err != nil {
+		return nil, err
+	}
+	return &b, nil
+}
+
+func (r *bookingRepository) GetBookingByCode(ctx context.Context, code string) (*domain.Booking, error) {
+	var b domain.Booking
+	if err := r.db.WithContext(ctx).Where("code = ?", code).First(&b).Error; err != nil {
+		return nil, err
+	}
+	return &b, nil
+}
+
+func (r *bookingRepository) ListBookingsByShopDate(ctx context.Context, shopID string, from, to time.Time) ([]domain.Booking, error) {
+	var out []domain.Booking
+	if err := r.db.WithContext(ctx).
+		Where("shop_id = ? AND ((start_at >= ? AND start_at < ?) OR (queue_date >= ? AND queue_date < ?))",
+			shopID, from, to, from.Format("2006-01-02"), to.Format("2006-01-02")).
+		Order("start_at ASC NULLS LAST, token_number ASC NULLS LAST").
+		Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (r *bookingRepository) ListActiveByResource(ctx context.Context, resourceID string, from, to time.Time) ([]domain.Booking, error) {
+	var out []domain.Booking
+	active := []domain.BookingStatus{domain.BookingRequested, domain.BookingConfirmed, domain.BookingCheckedIn, domain.BookingInService}
+	if err := r.db.WithContext(ctx).
+		Where("resource_id = ? AND status IN ? AND start_at >= ? AND start_at < ?", resourceID, active, from, to).
+		Order("start_at ASC").
+		Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (r *bookingRepository) UpdateBookingStatus(ctx context.Context, b *domain.Booking, event *domain.BookingEvent) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(b).Error; err != nil {
+			return err
+		}
+		if event != nil {
+			if event.ID == "" {
+				event.ID = domain.NewID(domain.PrefixBookingEvent)
+			}
+			if err := tx.Create(event).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (r *bookingRepository) CountActiveForCustomer(ctx context.Context, shopID, customerID string) (int64, error) {
+	var count int64
+	active := []domain.BookingStatus{domain.BookingRequested, domain.BookingConfirmed, domain.BookingCheckedIn, domain.BookingInService}
+	err := r.db.WithContext(ctx).Model(&domain.Booking{}).
+		Where("shop_id = ? AND customer_id = ? AND status IN ?", shopID, customerID, active).
+		Count(&count).Error
+	return count, err
+}
+
+func (r *bookingRepository) NextTokenNumber(ctx context.Context, shopID string, queueDate time.Time) (int, error) {
+	var max *int
+	err := r.db.WithContext(ctx).Model(&domain.Booking{}).
+		Where("shop_id = ? AND queue_date = ?", shopID, queueDate.Format("2006-01-02")).
+		Select("MAX(token_number)").Scan(&max).Error
+	if err != nil {
+		return 0, err
+	}
+	if max == nil {
+		return 1, nil
+	}
+	return *max + 1, nil
+}
+
+func (r *bookingRepository) CodeExists(ctx context.Context, code string) (bool, error) {
+	var count int64
+	err := r.db.WithContext(ctx).Model(&domain.Booking{}).Where("code = ?", code).Count(&count).Error
+	return count > 0, err
+}
+
+func (r *bookingRepository) AppendEvent(ctx context.Context, e *domain.BookingEvent) error {
+	if e.ID == "" {
+		e.ID = domain.NewID(domain.PrefixBookingEvent)
+	}
+	return r.db.WithContext(ctx).Create(e).Error
+}
+
+func (r *bookingRepository) ListEvents(ctx context.Context, bookingID string) ([]domain.BookingEvent, error) {
+	var out []domain.BookingEvent
+	if err := r.db.WithContext(ctx).Where("booking_id = ?", bookingID).Order("at ASC").Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
+}
