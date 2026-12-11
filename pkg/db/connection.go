@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/rohit221990/mandi-backend/pkg/config"
@@ -13,8 +14,27 @@ import (
 	gormlogger "gorm.io/gorm/logger"
 )
 
-// func to connect data base using config(database config) and return address of a new instnce of gorm DB
+// sharedDB holds the one process-wide connection pool. ConnectDatabase is called
+// ~10 times at startup (main + InitializeApi + each nudge/notification/digest
+// initializer); without this guard each call opened its OWN pool of up to 20
+// connections (~200 per process), which exhausted the managed Postgres'
+// connection slots (SQLSTATE 53300), especially during a deploy when old+new
+// instances overlap. Caching one pool keeps the whole process at <=
+// SetMaxOpenConns, and also avoids re-running migrations/seeding on every call.
+var (
+	sharedDBMu sync.Mutex
+	sharedDB   *gorm.DB
+)
+
+// ConnectDatabase returns the process-wide GORM pool, creating and initialising
+// it (pool config, migrations, triggers, search indexes, baseline seeds) on the
+// first call and returning the same instance thereafter.
 func ConnectDatabase(cfg config.Config) (*gorm.DB, error) {
+	sharedDBMu.Lock()
+	defer sharedDBMu.Unlock()
+	if sharedDB != nil {
+		return sharedDB, nil
+	}
 
 	// When a CA cert is configured (e.g. managed Postgres on DigitalOcean),
 	// require a verified TLS connection. Otherwise fall back to sslmode=disable
@@ -105,5 +125,7 @@ func ConnectDatabase(cfg config.Config) (*gorm.DB, error) {
 		log.Printf("Warning: failed to seed free trial plan: %v. Continuing.", err)
 	}
 
+	// Cache only after successful initialisation so a failed start isn't reused.
+	sharedDB = db
 	return db, nil
 }
