@@ -331,3 +331,16 @@ type CustomerBookingProfile struct {
 }
 
 func (CustomerBookingProfile) TableName() string { return "customer_booking_profiles" }
+
+// SubCategoryLite is a minimal sub-category row used to list a shop's bookable
+// candidates (the per-sub-category toggle source). Carries its department and
+// category names so the seller UI can group services as
+// department → category → sub-category. Not a persisted model.
+type SubCategoryLite struct {
+	ID             string `json:"id" gorm:"column:id"`
+	Name           string `json:"name" gorm:"column:name"`
+	CategoryID     string `json:"category_id" gorm:"column:category_id"`
+	CategoryName   string `json:"category_name" gorm:"column:category_name"`
+	DepartmentID   string `json:"department_id" gorm:"column:department_id"`
+	DepartmentName string `json:"department_name" gorm:"column:department_name"`
+}

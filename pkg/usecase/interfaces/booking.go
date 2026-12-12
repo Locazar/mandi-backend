@@ -80,9 +80,26 @@ type EnableServiceInput struct {
 	Active          bool
 }
 
+// BookableSubCategory is one of a shop's sub-categories with its current
+// appointment-scheduling state (the per-sub-category toggle row).
+type BookableSubCategory struct {
+	SubCategoryID  string                 `json:"sub_category_id"`
+	Name           string                 `json:"name"`
+	CategoryID     string                 `json:"category_id"`
+	CategoryName   string                 `json:"category_name"`
+	DepartmentID   string                 `json:"department_id"`
+	DepartmentName string                 `json:"department_name"`
+	Enabled        bool                   `json:"enabled"`
+	Service        *domain.BookingService `json:"service,omitempty"`
+}
+
 // BookingAdminUseCase is the seller-side management surface.
 type BookingAdminUseCase interface {
 	ShopIDForAdmin(ctx context.Context, adminID string) (string, error)
+
+	// ListBookableSubCategories returns the shop's sub-categories, each marked
+	// with whether it is enabled for appointment scheduling.
+	ListBookableSubCategories(ctx context.Context, shopID string) ([]BookableSubCategory, error)
 
 	ListServices(ctx context.Context, shopID string, activeOnly bool) ([]domain.BookingService, error)
 	// EnableService creates or updates the booking_service row for a shop's

@@ -81,6 +81,21 @@ func (h *BookingSellerHandler) PutSettings(c *gin.Context) {
 	response.SuccessResponse(c, http.StatusOK, "Settings saved")
 }
 
+// ListSubCategories returns the shop's sub-categories with their appointment
+// toggle state — the data source for the per-sub-category enable list.
+func (h *BookingSellerHandler) ListSubCategories(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok {
+		return
+	}
+	subs, err := h.admin.ListBookableSubCategories(c.Request.Context(), shopID)
+	if err != nil {
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to list sub-categories", err, nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "Sub-categories", subs)
+}
+
 // ListServices lists all of the shop's bookable services (active + inactive).
 func (h *BookingSellerHandler) ListServices(c *gin.Context) {
 	shopID, ok := h.shopID(c)

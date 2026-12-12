@@ -176,6 +176,31 @@ func (r *bookingServiceRepository) GetCategoryIDBySubCategory(ctx context.Contex
 	return categoryID, err
 }
 
+func (r *bookingServiceRepository) ListShopSubCategories(ctx context.Context, shopID string) ([]domain.SubCategoryLite, error) {
+	var out []domain.SubCategoryLite
+	err := r.db.WithContext(ctx).Raw(
+		`SELECT DISTINCT
+		        sc.id,
+		        sc.name,
+		        sc.category_id,
+		        c.name  AS category_name,
+		        sc.department_id,
+		        d.name  AS department_name,
+		        d.sort_order AS dept_sort,
+		        c.sort_order AS cat_sort,
+		        sc.sort_order AS sub_sort
+		 FROM shop_departments sd
+		 JOIN sub_categories sc ON sc.id = sd.sub_category_id
+		 JOIN departments     d  ON d.id = sc.department_id
+		 JOIN categories      c  ON c.id = sc.category_id
+		 WHERE sd.shop_id = $1
+		 ORDER BY dept_sort ASC, department_name ASC,
+		          cat_sort ASC, category_name ASC,
+		          sub_sort ASC, sc.name ASC`, shopID,
+	).Scan(&out).Error
+	return out, err
+}
+
 // ── Bookings + events ───────────────────────────────────────────────────────
 
 type bookingRepository struct {

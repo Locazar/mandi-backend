@@ -49,6 +49,7 @@ func BookingRoutes(
 		seller.GET("/settings", sellerH.GetSettings)
 		seller.PUT("/settings", sellerH.PutSettings)
 
+		seller.GET("/subcategories", sellerH.ListSubCategories)
 		seller.GET("/services", sellerH.ListServices)
 		seller.POST("/services", sellerH.EnableService)
 

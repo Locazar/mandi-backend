@@ -32,6 +32,40 @@ func (uc *bookingAdminUseCase) ListServices(ctx context.Context, shopID string, 
 	return uc.services.ListServicesByShop(ctx, shopID, activeOnly)
 }
 
+func (uc *bookingAdminUseCase) ListBookableSubCategories(ctx context.Context, shopID string) ([]ucinterfaces.BookableSubCategory, error) {
+	subs, err := uc.services.ListShopSubCategories(ctx, shopID)
+	if err != nil {
+		return nil, err
+	}
+	services, err := uc.services.ListServicesByShop(ctx, shopID, false)
+	if err != nil {
+		return nil, err
+	}
+	bySubCat := make(map[string]domain.BookingService, len(services))
+	for i := range services {
+		bySubCat[services[i].SubCategoryID] = services[i]
+	}
+
+	out := make([]ucinterfaces.BookableSubCategory, 0, len(subs))
+	for _, sc := range subs {
+		row := ucinterfaces.BookableSubCategory{
+			SubCategoryID:  sc.ID,
+			Name:           sc.Name,
+			CategoryID:     sc.CategoryID,
+			CategoryName:   sc.CategoryName,
+			DepartmentID:   sc.DepartmentID,
+			DepartmentName: sc.DepartmentName,
+		}
+		if svc, ok := bySubCat[sc.ID]; ok {
+			s := svc
+			row.Enabled = svc.Active
+			row.Service = &s
+		}
+		out = append(out, row)
+	}
+	return out, nil
+}
+
 func (uc *bookingAdminUseCase) EnableService(ctx context.Context, in ucinterfaces.EnableServiceInput) (*domain.BookingService, error) {
 	if in.ShopID == "" || in.SubCategoryID == "" {
 		return nil, fmt.Errorf("shop and sub-category are required")

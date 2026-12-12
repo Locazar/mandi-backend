@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/rohit221990/mandi-backend/pkg/api/handler/request"
 	"github.com/rohit221990/mandi-backend/pkg/domain"
 	repointerfaces "github.com/rohit221990/mandi-backend/pkg/repository/interfaces"
 	svcbooking "github.com/rohit221990/mandi-backend/pkg/service/booking"
@@ -31,6 +32,7 @@ type bookingUseCase struct {
 	bookings repointerfaces.BookingRepository
 	services repointerfaces.BookingServiceRepository
 	config   ucinterfaces.BookingConfigUseCase
+	notifier ucinterfaces.NotificationUseCase
 	clock    svcbooking.Clock
 }
 
@@ -38,11 +40,13 @@ func NewBookingUseCase(
 	bookings repointerfaces.BookingRepository,
 	services repointerfaces.BookingServiceRepository,
 	config ucinterfaces.BookingConfigUseCase,
+	notifier ucinterfaces.NotificationUseCase,
 ) ucinterfaces.BookingUseCase {
 	return &bookingUseCase{
 		bookings: bookings,
 		services: services,
 		config:   config,
+		notifier: notifier,
 		clock:    svcbooking.RealClock{},
 	}
 }
@@ -308,6 +312,9 @@ func (uc *bookingUseCase) CreateBooking(ctx context.Context, in ucinterfaces.Cre
 		err := uc.createBookingFreshCode(ctx, b)
 		if err == nil {
 			_ = uc.appendCreatedEvent(ctx, b, in.Source)
+			if !sellerInitiated(in.Source) {
+				uc.notifySeller(b, "booking_created", "New booking!", "A new appointment has been scheduled.")
+			}
 			return b, nil
 		}
 		var overlap repointerfaces.ErrBookingOverlap
@@ -390,6 +397,9 @@ func (uc *bookingUseCase) CreateToken(ctx context.Context, shopID, serviceID, cu
 		err = uc.bookings.CreateBooking(ctx, b)
 		if err == nil {
 			_ = uc.appendCreatedEvent(ctx, b, source)
+			if !sellerInitiated(source) {
+				uc.notifySeller(b, "booking_created", "New token!", "A new token has joined the queue.")
+			}
 			return b, nil
 		}
 		var dup repointerfaces.ErrBookingDuplicate
@@ -454,6 +464,17 @@ func (uc *bookingUseCase) Transition(ctx context.Context, bookingID, requireShop
 	}
 	if err := uc.bookings.UpdateBookingStatus(ctx, b, event); err != nil {
 		return nil, err
+	}
+
+	// Best-effort notifications (spec §8): scheduled is handled at create; here
+	// we cover confirmed and cancelled.
+	switch to {
+	case domain.BookingConfirmed:
+		uc.notifyCustomer(b, "booking_confirmed", "Booking confirmed", "Your appointment has been confirmed.")
+	case domain.BookingCancelledByCustomer:
+		uc.notifySeller(b, "booking_cancelled", "Booking cancelled", "A customer cancelled their appointment.")
+	case domain.BookingCancelledBySeller, domain.BookingDeclined:
+		uc.notifyCustomer(b, "booking_cancelled", "Booking cancelled", "Your appointment has been cancelled.")
 	}
 	return b, nil
 }
@@ -631,6 +652,61 @@ func randBase62(n int) (string, error) {
 		out[i] = base62[int(b)%len(base62)]
 	}
 	return string(out), nil
+}
+
+// notifySeller sends a best-effort FCM push to the shop's seller (fire-and-
+// forget on a detached context so it never adds latency to or fails the booking).
+func (uc *bookingUseCase) notifySeller(b *domain.Booking, eventType, title, body string) {
+	if uc.notifier == nil {
+		return
+	}
+	shopID, code, id := b.ShopID, b.Code, b.ID
+	go func() {
+		ctx := context.Background()
+		sound := "booking_alert"
+		if cfg, err := uc.config.Resolve(ctx, ucinterfaces.ConfigScope{ShopID: shopID}); err == nil {
+			if s := cfg.String("seller.alertSound"); s != "" {
+				sound = s
+			}
+		}
+		_, _ = uc.notifier.SendPushNotification(ctx, request.SendPushRequest{
+			OwnerID:   shopID,
+			OwnerType: "seller",
+			Title:     title,
+			Body:      body,
+			EventType: eventType,
+			Data: map[string]string{
+				"event_type":   eventType,
+				"route":        "/appointments",
+				"sound":        sound,
+				"booking_code": code,
+				"document_id":  id,
+			},
+		})
+	}()
+}
+
+// notifyCustomer sends a best-effort FCM push to the booking's customer, when
+// one is linked. Same fire-and-forget semantics as notifySeller.
+func (uc *bookingUseCase) notifyCustomer(b *domain.Booking, eventType, title, body string) {
+	if uc.notifier == nil || b.CustomerID == nil || *b.CustomerID == "" {
+		return
+	}
+	customerID, code, id := *b.CustomerID, b.Code, b.ID
+	go func() {
+		_, _ = uc.notifier.SendPushNotification(context.Background(), request.SendPushRequest{
+			OwnerID:   customerID,
+			OwnerType: "user",
+			Title:     title,
+			Body:      body,
+			EventType: eventType,
+			Data: map[string]string{
+				"event_type":   eventType,
+				"booking_code": code,
+				"document_id":  id,
+			},
+		})
+	}()
 }
 
 func (uc *bookingUseCase) appendCreatedEvent(ctx context.Context, b *domain.Booking, source domain.BookingSource) error {

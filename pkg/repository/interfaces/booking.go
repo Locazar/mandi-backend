@@ -56,6 +56,11 @@ type BookingServiceRepository interface {
 	// GetCategoryIDBySubCategory resolves a sub-category's parent category id,
 	// used to apply the CATEGORY config-override layer. Returns "" if unknown.
 	GetCategoryIDBySubCategory(ctx context.Context, subCategoryID string) (string, error)
+
+	// ListShopSubCategories returns the distinct sub-categories a shop carries
+	// (from shop_departments) — the candidate list for the per-sub-category
+	// appointment toggle.
+	ListShopSubCategories(ctx context.Context, shopID string) ([]domain.SubCategoryLite, error)
 }
 
 // ErrBookingOverlap is returned by CreateBooking when the double-booking
