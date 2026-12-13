@@ -63,6 +63,10 @@ var catalogList = []ConfigKeyDef{
 	{Key: "booking.priceDisplay", Type: TypeBool, Default: true, LevelsAllowed: svcLevels, SellerEditable: true, Description: "Show price, pay at shop"},
 	{Key: "slot.holdMin", Type: TypeDuration, Default: 5, Min: f(0), Max: f(60), LevelsAllowed: svcLevels, SellerEditable: false, Description: "Optional hold while on confirm screen"},
 
+	// ── Availability fallback (used when a shop has no working-hours rules) ──
+	{Key: "availability.defaultOpen", Type: TypeString, Default: "10:00", LevelsAllowed: shopLevels, SellerEditable: true, Description: "Default opening time (HH:MM) when no working-hours rule is set"},
+	{Key: "availability.defaultClose", Type: TypeString, Default: "21:00", LevelsAllowed: shopLevels, SellerEditable: true, Description: "Default closing time (HH:MM) when no working-hours rule is set"},
+
 	// ── Slots & durations ────────────────────────────────────────────────
 	{Key: "slot.stepMin", Type: TypeDuration, Default: 15, Min: f(1), Max: f(240), LevelsAllowed: svcLevels, SellerEditable: true, Description: "Slot granularity"},
 	{Key: "slot.bufferMin", Type: TypeDuration, Default: 5, Min: f(0), Max: f(120), LevelsAllowed: svcLevels, SellerEditable: true, Description: "Buffer added after each booking"},

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/rohit221990/mandi-backend/pkg/api/handler/request"
@@ -173,9 +174,19 @@ func (uc *bookingUseCase) freeIntervals(ctx context.Context, cfg svcbooking.Reso
 
 	var working []svcbooking.Interval
 	var busy []svcbooking.Interval
-	if len(customHours) > 0 {
+	switch {
+	case len(customHours) > 0:
 		working = customHours
-	} else {
+	case len(rules) == 0:
+		// No working-hours rule configured for this shop/resource — fall back to
+		// the default open/close window every day, so a minimally set-up service
+		// (just a price, no hours) is still bookable. A seller who adds real
+		// rules overrides this entirely.
+		if iv, ok := svcbooking.WorkingInterval(date,
+			cfg.String("availability.defaultOpen"), cfg.String("availability.defaultClose"), location); ok {
+			working = append(working, iv)
+		}
+	default:
 		for _, r := range rules {
 			if r.Weekday != weekday {
 				continue
@@ -603,7 +614,56 @@ func (uc *bookingUseCase) eligibleResources(ctx context.Context, shopID, resourc
 			out = append(out, r)
 		}
 	}
+	// A shop that enabled a service but never added staff/chairs still needs
+	// somewhere to put the booking. Provision one default resource (idempotent,
+	// deterministic per-shop id) so the service is bookable out of the box.
+	if len(out) == 0 && resourceID == "" {
+		def, err := uc.ensureDefaultResource(ctx, shopID)
+		if err != nil {
+			return nil, err
+		}
+		if def != nil {
+			out = append(out, *def)
+		}
+	}
 	return out, nil
+}
+
+// defaultResourceID is a stable, per-shop id for the auto-provisioned resource,
+// kept within varchar(32) (cuid2 is 24 chars, so "bres_"+suffix ≤ 29).
+func defaultResourceID(shopID string) string {
+	suffix := shopID
+	if i := strings.Index(shopID, "_"); i >= 0 {
+		suffix = shopID[i+1:]
+	}
+	id := "bres_" + suffix
+	if len(id) > 32 {
+		id = id[:32]
+	}
+	return id
+}
+
+// ensureDefaultResource returns the shop's auto-provisioned default resource,
+// creating it on first use. Idempotent: the deterministic id means a concurrent
+// create just conflicts and we re-read it.
+func (uc *bookingUseCase) ensureDefaultResource(ctx context.Context, shopID string) (*domain.BookingResource, error) {
+	id := defaultResourceID(shopID)
+	res := &domain.BookingResource{
+		ID:       id,
+		ShopID:   shopID,
+		Type:     domain.ResourceStaff,
+		Name:     "Default",
+		Capacity: 1,
+		Active:   true,
+	}
+	if err := uc.services.CreateResource(ctx, res); err != nil {
+		// Most likely a concurrent create on the same deterministic id — re-read.
+		if existing, gerr := uc.services.GetResource(ctx, id); gerr == nil && existing != nil && existing.ID != "" {
+			return existing, nil
+		}
+		return nil, err
+	}
+	return res, nil
 }
 
 func resourceCanServe(r domain.BookingResource, serviceIDs []string) bool {

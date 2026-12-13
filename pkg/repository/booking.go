@@ -91,6 +91,14 @@ func (r *bookingServiceRepository) CreateResource(ctx context.Context, res *doma
 	return r.db.WithContext(ctx).Create(res).Error
 }
 
+func (r *bookingServiceRepository) GetResource(ctx context.Context, id string) (*domain.BookingResource, error) {
+	var res domain.BookingResource
+	if err := r.db.WithContext(ctx).Where("id = ?", id).First(&res).Error; err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 func (r *bookingServiceRepository) UpdateResource(ctx context.Context, res *domain.BookingResource) error {
 	// Scope by shop_id so a seller can only update their own shop's resources.
 	result := r.db.WithContext(ctx).Model(&domain.BookingResource{}).

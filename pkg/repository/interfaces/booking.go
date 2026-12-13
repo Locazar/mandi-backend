@@ -37,6 +37,7 @@ type BookingServiceRepository interface {
 
 	// Resources
 	CreateResource(ctx context.Context, r *domain.BookingResource) error
+	GetResource(ctx context.Context, id string) (*domain.BookingResource, error)
 	UpdateResource(ctx context.Context, r *domain.BookingResource) error
 	ListResourcesByShop(ctx context.Context, shopID string, activeOnly bool) ([]domain.BookingResource, error)
 
