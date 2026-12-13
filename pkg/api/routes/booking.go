@@ -47,6 +47,10 @@ func BookingRoutes(
 			pub.POST("/:code/cancel", publicH.CancelByCode)
 			pub.POST("/:code/checkin", publicH.CheckinByCode)
 		}
+
+		// Public, token-gated .ics subscription feed — "share the calendar with
+		// anyone" (any calendar app subscribes by URL; see booking_calendar_feed.go).
+		bk.GET("/public/calendar/:shop_id", publicH.GetCalendarFeed)
 	}
 
 	// ── Seller ───────────────────────────────────────────────────────────
@@ -67,6 +71,8 @@ func BookingRoutes(
 		seller.GET("/bookings", sellerH.ListBookings)
 		seller.POST("/bookings", sellerH.CreateWalkIn)
 		seller.POST("/bookings/:id/:action", sellerH.BookingAction)
+
+		seller.GET("/calendar-feed-url", sellerH.GetCalendarFeedURL)
 	}
 }
 

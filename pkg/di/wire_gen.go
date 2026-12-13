@@ -204,8 +204,8 @@ func InitializeApi(cfg config.Config) (*http.ServerHTTP, error) {
 	bookingConfigUseCase := usecase.NewBookingConfigUseCase(bookingConfigRepository)
 	bookingAdminUseCase := usecase.NewBookingAdminUseCase(bookingServiceRepository, bookingRepository)
 	bookingUseCase := usecase.NewBookingUseCase(bookingRepository, bookingServiceRepository, bookingConfigUseCase, notificationUseCase)
-	bookingPublicHandler := handler.NewBookingPublicHandler(bookingUseCase, bookingConfigUseCase, bookingAdminUseCase)
-	bookingSellerHandler := handler.NewBookingSellerHandler(bookingAdminUseCase, bookingConfigUseCase, bookingUseCase)
+	bookingPublicHandler := handler.NewBookingPublicHandler(bookingUseCase, bookingConfigUseCase, bookingAdminUseCase, cfg.AdminAuthKey)
+	bookingSellerHandler := handler.NewBookingSellerHandler(bookingAdminUseCase, bookingConfigUseCase, bookingUseCase, cfg.AdminAuthKey)
 	bookingPlatformAdminHandler := handler.NewBookingPlatformAdminHandler(bookingConfigUseCase)
 	serverHTTP := http.NewServerHTTP(authHandler, middlewareMiddleware, adminHandler, userHandler, cartHandler, paymentHandler, productHandler, orderHandler, couponHandler, offerHandler, stockHandler, brandHandler, notificationHandler, promotionHandler, fcmTokenHandler, searchHandler, alertHandler, uiHandler, alertTemplateHandler, bannerUserHandler, subscriptionPaymentHandler, subscriptionHandler, sellerGuideHandler, jobHandler, jobCategoryHandler, platformUserHandler, handlerHandler, aiHandler, invoiceHandler, shopUpdateHandler, languageHandler, qrCodeHandler, onboardingNudgeHandler, customerNudgeHandler, rewardHandler, verificationNotificationHandler, appUpdateConfigHandler, districtNudgeHandler, subscriptionExpiryNudgeHandler, subscriptionExpiredNudgeHandler, dealHandler, notifyCustomerRequestHandler, shopProductEnquiryHandler, waRelayHandler, leadRequestHandler, shopActionLogHandler, customerWAHandler, callRequestHandler, posterNudgeAdminHandler, bookingPublicHandler, bookingSellerHandler, bookingPlatformAdminHandler)
 	return serverHTTP, nil

@@ -35,8 +35,8 @@ func TestBookingRoutes_NoGinConflict(t *testing.T) {
 	// Register the actual booking routes (nil deps — handlers are never invoked,
 	// only their method values are attached to the tree).
 	mw := middleware.NewMiddleware(nil)
-	pub := handler.NewBookingPublicHandler(nil, nil, nil)
-	sel := handler.NewBookingSellerHandler(nil, nil, nil)
+	pub := handler.NewBookingPublicHandler(nil, nil, nil, "test-secret")
+	sel := handler.NewBookingSellerHandler(nil, nil, nil, "test-secret")
 	BookingRoutes(api, mw, pub, sel)
 }
 

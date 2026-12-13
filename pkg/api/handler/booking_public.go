@@ -18,14 +18,19 @@ type BookingPublicHandler struct {
 	booking interfaces.BookingUseCase
 	config  interfaces.BookingConfigUseCase
 	admin   interfaces.BookingAdminUseCase
+	// icsSecret derives each shop's public calendar-feed token (see
+	// booking_calendar_feed.go) — reuses the existing admin-auth signing key
+	// rather than provisioning a new secret.
+	icsSecret string
 }
 
 func NewBookingPublicHandler(
 	booking interfaces.BookingUseCase,
 	config interfaces.BookingConfigUseCase,
 	admin interfaces.BookingAdminUseCase,
+	icsSecret string,
 ) *BookingPublicHandler {
-	return &BookingPublicHandler{booking: booking, config: config, admin: admin}
+	return &BookingPublicHandler{booking: booking, config: config, admin: admin, icsSecret: icsSecret}
 }
 
 // bookingErrStatus maps usecase sentinel errors to HTTP status codes.

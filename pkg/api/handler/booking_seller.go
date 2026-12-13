@@ -16,14 +16,32 @@ type BookingSellerHandler struct {
 	admin   interfaces.BookingAdminUseCase
 	config  interfaces.BookingConfigUseCase
 	booking interfaces.BookingUseCase
+	// icsSecret must match BookingPublicHandler's — see booking_calendar_feed.go.
+	icsSecret string
 }
 
 func NewBookingSellerHandler(
 	admin interfaces.BookingAdminUseCase,
 	config interfaces.BookingConfigUseCase,
 	booking interfaces.BookingUseCase,
+	icsSecret string,
 ) *BookingSellerHandler {
-	return &BookingSellerHandler{admin: admin, config: config, booking: booking}
+	return &BookingSellerHandler{admin: admin, config: config, booking: booking, icsSecret: icsSecret}
+}
+
+// GetCalendarFeedURL returns the path+query for this shop's public, token-
+// gated iCalendar subscription feed — paste-able into Google/Apple/Outlook
+// calendar's "subscribe by URL", or shareable with anyone (read-only; no
+// Locazar sign-in needed to view it). The caller (seller-app) prefixes this
+// with the API base URL it already knows.
+func (h *BookingSellerHandler) GetCalendarFeedURL(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok {
+		return
+	}
+	token := calendarFeedToken(h.icsSecret, shopID)
+	path := "/api/booking/public/calendar/" + shopID + "?token=" + token
+	response.SuccessResponse(c, http.StatusOK, "Calendar feed URL", gin.H{"path": path})
 }
 
 // shopID resolves the authenticated seller's shop, writing an error response and
