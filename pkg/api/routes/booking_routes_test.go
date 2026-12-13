@@ -5,7 +5,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/rohit221990/mandi-backend/pkg/api/handler"
+	handlerInterface "github.com/rohit221990/mandi-backend/pkg/api/handler/interfaces"
 	"github.com/rohit221990/mandi-backend/pkg/api/middleware"
+	"github.com/rohit221990/mandi-backend/pkg/domain"
 )
 
 // TestBookingRoutes_NoGinConflict registers the booking routes alongside the
@@ -36,4 +38,39 @@ func TestBookingRoutes_NoGinConflict(t *testing.T) {
 	pub := handler.NewBookingPublicHandler(nil, nil, nil)
 	sel := handler.NewBookingSellerHandler(nil, nil, nil)
 	BookingRoutes(api, mw, pub, sel)
+}
+
+// TestBookingPlatformAdminRoutes_NoGinConflict does the same for the
+// admin-portal-only booking config routes, registered separately in server.go
+// against its own /api/admin group (see BookingPlatformAdminRoutes).
+func TestBookingPlatformAdminRoutes_NoGinConflict(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("booking platform-admin route registration panicked: %v", r)
+		}
+	}()
+
+	engine := gin.New()
+	dummy := func(c *gin.Context) {}
+
+	// Replicate the real neighbouring /api/admin registrations.
+	admin := engine.Group("/api/admin")
+	admin.Group("/platform-users").GET("/", dummy)
+	admin.Group("/app-configs").GET("/", dummy)
+	admin.GET("/dashboard/stats", dummy)
+
+	plat := handler.NewBookingPlatformAdminHandler(nil)
+	BookingPlatformAdminRoutes(admin, stubAdminHandler{}, plat)
+}
+
+// stubAdminHandler satisfies handlerInterface.AdminHandler just enough to
+// register routes: RequirePermission only needs to return a no-op middleware
+// at registration time (it's never invoked in this test).
+type stubAdminHandler struct {
+	handlerInterface.AdminHandler
+}
+
+func (stubAdminHandler) RequirePermission(key domain.PermissionKey) gin.HandlerFunc {
+	return func(c *gin.Context) {}
 }

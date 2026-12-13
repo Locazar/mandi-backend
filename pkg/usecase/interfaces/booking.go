@@ -68,7 +68,11 @@ type BookingUseCase interface {
 	// writing an audit event. Rejects invalid transitions. requireShopID, when
 	// non-empty, enforces that the booking belongs to that shop (seller callers);
 	// public by-code callers pass "".
-	Transition(ctx context.Context, bookingID, requireShopID string, to domain.BookingStatus, actor domain.BookingEventActor, reason string) (*domain.Booking, error)
+	// Transition applies a status change. reason is a short audit-trail label
+	// (e.g. the action name); note is an optional human-authored explanation —
+	// used for cancellations, surfaced to the customer in-notification and on
+	// the booking record (CancelReason), and to the seller as a self-ack.
+	Transition(ctx context.Context, bookingID, requireShopID string, to domain.BookingStatus, actor domain.BookingEventActor, reason, note string) (*domain.Booking, error)
 }
 
 // EnableServiceInput toggles a sub-category into appointment scheduling.

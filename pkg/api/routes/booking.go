@@ -3,7 +3,9 @@ package routes
 import (
 	"github.com/gin-gonic/gin"
 	"github.com/rohit221990/mandi-backend/pkg/api/handler"
+	handlerInterface "github.com/rohit221990/mandi-backend/pkg/api/handler/interfaces"
 	"github.com/rohit221990/mandi-backend/pkg/api/middleware"
+	"github.com/rohit221990/mandi-backend/pkg/domain"
 )
 
 // BookingRoutes registers the booking & appointment API.
@@ -65,5 +67,21 @@ func BookingRoutes(
 		seller.GET("/bookings", sellerH.ListBookings)
 		seller.POST("/bookings", sellerH.CreateWalkIn)
 		seller.POST("/bookings/:id/:action", sellerH.BookingAction)
+	}
+}
+
+// BookingPlatformAdminRoutes registers the admin-portal-only booking config
+// surface (today: the shared default cancel reasons) under /api/admin, gated
+// by the canManageSettings permission — distinct from a seller's own shop
+// settings, which live under /api/seller/booking above.
+func BookingPlatformAdminRoutes(
+	api *gin.RouterGroup,
+	adminHandler handlerInterface.AdminHandler,
+	h *handler.BookingPlatformAdminHandler,
+) {
+	grp := api.Group("/booking", adminHandler.RequirePermission(domain.PermCanManageSettings))
+	{
+		grp.GET("/cancel-reasons", h.GetCancelReasons)
+		grp.PUT("/cancel-reasons", h.PutCancelReasons)
 	}
 }

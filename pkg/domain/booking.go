@@ -280,6 +280,10 @@ type Booking struct {
 	PriceDisplayAmountMinor int64          `json:"price_display_amount_minor" gorm:"column:price_display_amount_minor"`
 	PriceDisplayCurrency    string         `json:"price_display_currency" gorm:"column:price_display_currency"`
 	Note                    string         `json:"note" gorm:"column:note"`
+	// CancelReason is set only on a cancel/decline transition — the seller's
+	// (or customer's) stated reason. Kept separate from Note (the customer's
+	// own note at booking time) so neither overwrites the other.
+	CancelReason            *string        `json:"cancel_reason" gorm:"column:cancel_reason"`
 	CreatedAt               time.Time      `json:"created_at" gorm:"column:created_at;autoCreateTime"`
 	UpdatedAt               time.Time      `json:"updated_at" gorm:"column:updated_at;autoUpdateTime"`
 }

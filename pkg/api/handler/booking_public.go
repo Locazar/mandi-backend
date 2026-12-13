@@ -294,7 +294,7 @@ func (h *BookingPublicHandler) transitionByCode(c *gin.Context, to domain.Bookin
 		response.ErrorResponse(c, http.StatusNotFound, "Booking not found", err, nil)
 		return
 	}
-	updated, err := h.booking.Transition(c.Request.Context(), b.ID, "", to, actor, "via status page")
+	updated, err := h.booking.Transition(c.Request.Context(), b.ID, "", to, actor, "via status page", "")
 	if err != nil {
 		response.ErrorResponse(c, bookingErrStatus(err), "Failed to update booking", err, nil)
 		return

@@ -442,7 +442,7 @@ var allowedTransitions = map[domain.BookingStatus][]domain.BookingStatus{
 	domain.BookingInService: {domain.BookingCompleted, domain.BookingCancelledBySeller},
 }
 
-func (uc *bookingUseCase) Transition(ctx context.Context, bookingID, requireShopID string, to domain.BookingStatus, actor domain.BookingEventActor, reason string) (*domain.Booking, error) {
+func (uc *bookingUseCase) Transition(ctx context.Context, bookingID, requireShopID string, to domain.BookingStatus, actor domain.BookingEventActor, reason, note string) (*domain.Booking, error) {
 	b, err := uc.bookings.GetBookingByID(ctx, bookingID)
 	if err != nil {
 		return nil, err
@@ -474,7 +474,14 @@ func (uc *bookingUseCase) Transition(ctx context.Context, bookingID, requireShop
 	from := b.Status
 	b.Status = to
 
-	payload, _ := json.Marshal(map[string]any{"from": from, "to": to, "reason": reason})
+	note = strings.TrimSpace(note)
+	isCancelLike := to == domain.BookingCancelledBySeller || to == domain.BookingCancelledByCustomer || to == domain.BookingDeclined
+	if isCancelLike && note != "" {
+		n := note
+		b.CancelReason = &n
+	}
+
+	payload, _ := json.Marshal(map[string]any{"from": from, "to": to, "reason": reason, "note": note})
 	event := &domain.BookingEvent{
 		BookingID: b.ID,
 		Type:      "STATUS_" + string(to),
@@ -486,14 +493,26 @@ func (uc *bookingUseCase) Transition(ctx context.Context, bookingID, requireShop
 	}
 
 	// Best-effort notifications (spec §8): scheduled is handled at create; here
-	// we cover confirmed and cancelled.
+	// we cover confirmed and cancelled. A cancellation's notification includes
+	// the seller's note when one was given, so the customer sees why.
+	withReason := func(body string) string {
+		if note != "" {
+			return body + " Reason: " + note
+		}
+		return body
+	}
 	switch to {
 	case domain.BookingConfirmed:
 		uc.notifyCustomer(b, "booking_confirmed", "Booking confirmed", "Your appointment has been confirmed.")
 	case domain.BookingCancelledByCustomer:
 		uc.notifySeller(b, "booking_cancelled", "Booking cancelled", "A customer cancelled their appointment.")
 	case domain.BookingCancelledBySeller, domain.BookingDeclined:
-		uc.notifyCustomer(b, "booking_cancelled", "Booking cancelled", "Your appointment has been cancelled.")
+		uc.notifyCustomer(b, "booking_cancelled", "Booking cancelled", withReason("Your appointment has been cancelled."))
+		// Self-ack: confirms the cancel went through, visible on any of the
+		// seller's signed-in devices.
+		if actor == domain.ActorSeller {
+			uc.notifySeller(b, "booking_cancelled_ack", "Booking cancelled", "You cancelled this booking.")
+		}
 	}
 	return b, nil
 }

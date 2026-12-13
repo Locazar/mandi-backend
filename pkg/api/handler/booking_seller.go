@@ -329,6 +329,12 @@ var sellerActionStatus = map[string]domain.BookingStatus{
 	"cancel":  domain.BookingCancelledBySeller,
 }
 
+// bookingActionRequest is an optional body for BookingAction — only
+// cancel/decline meaningfully use Note; every other action ignores it.
+type bookingActionRequest struct {
+	Note string `json:"note"`
+}
+
 // BookingAction applies a seller action (accept/decline/start/done/no-show/...).
 func (h *BookingSellerHandler) BookingAction(c *gin.Context) {
 	shopID, ok := h.shopID(c)
@@ -342,8 +348,11 @@ func (h *BookingSellerHandler) BookingAction(c *gin.Context) {
 		response.ErrorResponse(c, http.StatusBadRequest, "Unknown action", nil, nil)
 		return
 	}
+	// Body is optional — most actions (accept/start/done/...) send none.
+	var req bookingActionRequest
+	_ = c.ShouldBindJSON(&req)
 	// requireShopID scopes the transition to the caller's shop (no cross-tenant).
-	b, err := h.booking.Transition(c.Request.Context(), id, shopID, to, domain.ActorSeller, action)
+	b, err := h.booking.Transition(c.Request.Context(), id, shopID, to, domain.ActorSeller, action, req.Note)
 	if err != nil {
 		response.ErrorResponse(c, bookingErrStatus(err), "Failed to update booking", err, nil)
 		return

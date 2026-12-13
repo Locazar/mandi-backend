@@ -44,9 +44,10 @@ func f(v float64) *float64 { return &v }
 
 // allLevels / opsLevels / shopLevels are common level sets.
 var (
-	allLevels  = []string{LevelPlatform, LevelCategory, LevelShop, LevelService, LevelResource}
-	svcLevels  = []string{LevelPlatform, LevelCategory, LevelShop, LevelService}
-	shopLevels = []string{LevelPlatform, LevelCategory, LevelShop}
+	allLevels      = []string{LevelPlatform, LevelCategory, LevelShop, LevelService, LevelResource}
+	svcLevels      = []string{LevelPlatform, LevelCategory, LevelShop, LevelService}
+	shopLevels     = []string{LevelPlatform, LevelCategory, LevelShop}
+	platformLevels = []string{LevelPlatform}
 )
 
 // catalogList is the ordered catalog. Defaults come straight from
@@ -66,6 +67,15 @@ var catalogList = []ConfigKeyDef{
 	// ── Availability fallback (used when a shop has no working-hours rules) ──
 	{Key: "availability.defaultOpen", Type: TypeString, Default: "10:00", LevelsAllowed: shopLevels, SellerEditable: true, Description: "Default opening time (HH:MM) when no working-hours rule is set"},
 	{Key: "availability.defaultClose", Type: TypeString, Default: "21:00", LevelsAllowed: shopLevels, SellerEditable: true, Description: "Default closing time (HH:MM) when no working-hours rule is set"},
+
+	// ── Cancellation ─────────────────────────────────────────────────────
+	// Platform-only (not seller-editable): the admin portal curates one shared
+	// list of quick-pick cancel reasons every seller sees. A seller may still
+	// type a free-text note instead of picking one.
+	{Key: "booking.cancelReasons", Type: TypeJSON, Default: []any{
+		"Seller unavailable", "Shop closed today", "Customer requested reschedule",
+		"Resource unavailable", "Weather / unavoidable circumstances", "Other",
+	}, LevelsAllowed: platformLevels, SellerEditable: false, Description: "Default quick-pick reasons shown to a seller cancelling a booking"},
 
 	// ── Slots & durations ────────────────────────────────────────────────
 	{Key: "slot.stepMin", Type: TypeDuration, Default: 15, Min: f(1), Max: f(240), LevelsAllowed: svcLevels, SellerEditable: true, Description: "Slot granularity"},
