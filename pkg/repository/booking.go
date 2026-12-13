@@ -99,6 +99,27 @@ func (r *bookingServiceRepository) GetResource(ctx context.Context, id string) (
 	return &res, nil
 }
 
+// GetShopHours returns the shop's configured open/close window (the most recent
+// shop_times row). found is false when the shop has no timing on file, so the
+// caller can fall back to a default window.
+func (r *bookingServiceRepository) GetShopHours(ctx context.Context, shopID string) (open, close string, found bool, err error) {
+	var row struct {
+		OpenTime  string
+		CloseTime string
+	}
+	e := r.db.WithContext(ctx).Raw(
+		`SELECT open_time, close_time FROM shop_times
+		 WHERE shop_id = $1 ORDER BY updated_at DESC LIMIT 1`, shopID,
+	).Scan(&row).Error
+	if e != nil {
+		return "", "", false, e
+	}
+	if row.OpenTime == "" && row.CloseTime == "" {
+		return "", "", false, nil
+	}
+	return row.OpenTime, row.CloseTime, true, nil
+}
+
 func (r *bookingServiceRepository) UpdateResource(ctx context.Context, res *domain.BookingResource) error {
 	// Scope by shop_id so a seller can only update their own shop's resources.
 	result := r.db.WithContext(ctx).Model(&domain.BookingResource{}).

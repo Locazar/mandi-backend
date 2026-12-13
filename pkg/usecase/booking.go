@@ -178,12 +178,19 @@ func (uc *bookingUseCase) freeIntervals(ctx context.Context, cfg svcbooking.Reso
 	case len(customHours) > 0:
 		working = customHours
 	case len(rules) == 0:
-		// No working-hours rule configured for this shop/resource — fall back to
-		// the default open/close window every day, so a minimally set-up service
-		// (just a price, no hours) is still bookable. A seller who adds real
-		// rules overrides this entirely.
-		if iv, ok := svcbooking.WorkingInterval(date,
-			cfg.String("availability.defaultOpen"), cfg.String("availability.defaultClose"), location); ok {
+		// No booking-specific working-hours rule — follow the SHOP's own timing
+		// (its open/close hours) so booking slots match when the shop is open.
+		// Falls back to the configured default window only when the shop has no
+		// usable timing. A seller who adds explicit rules overrides this.
+		open, close := cfg.String("availability.defaultOpen"), cfg.String("availability.defaultClose")
+		if o, c, found, herr := uc.services.GetShopHours(ctx, shopID); herr == nil && found {
+			if no, ok1 := normalizeClockTime(o); ok1 {
+				if nc, ok2 := normalizeClockTime(c); ok2 {
+					open, close = no, nc
+				}
+			}
+		}
+		if iv, ok := svcbooking.WorkingInterval(date, open, close, location); ok {
 			working = append(working, iv)
 		}
 	default:
@@ -627,6 +634,22 @@ func (uc *bookingUseCase) eligibleResources(ctx context.Context, shopID, resourc
 		}
 	}
 	return out, nil
+}
+
+// normalizeClockTime parses a shop time in any common format (24h, with
+// seconds, or 12h AM/PM) and returns it as "HH:MM" for the slot engine. Returns
+// ok=false when it can't be parsed, so callers can fall back to a default.
+func normalizeClockTime(s string) (string, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", false
+	}
+	for _, layout := range []string{"15:04", "15:04:05", "15:04:05.000", "3:04 PM", "03:04 PM", "3:04PM", "03:04PM", "3 PM", "3PM"} {
+		if t, err := time.Parse(layout, strings.ToUpper(s)); err == nil {
+			return t.Format("15:04"), true
+		}
+	}
+	return "", false
 }
 
 // defaultResourceID is a stable, per-shop id for the auto-provisioned resource,
