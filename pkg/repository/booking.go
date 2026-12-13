@@ -347,9 +347,20 @@ func (r *bookingRepository) UpdateBookingStatus(ctx context.Context, b *domain.B
 
 func (r *bookingRepository) CountActiveForCustomer(ctx context.Context, shopID, customerID string) (int64, error) {
 	var count int64
-	active := []domain.BookingStatus{domain.BookingRequested, domain.BookingConfirmed, domain.BookingCheckedIn, domain.BookingInService}
+	// Only bookings that still lie ahead count toward the per-shop limit.
+	// A REQUESTED/CONFIRMED booking whose time has passed (e.g. a request the
+	// seller never answered) used to count forever and permanently block the
+	// customer from booking at that shop again. In-progress ones
+	// (CHECKED_IN / IN_SERVICE) always count.
+	now := time.Now().UTC()
+	inProgress := []domain.BookingStatus{domain.BookingCheckedIn, domain.BookingInService}
+	upcoming := []domain.BookingStatus{domain.BookingRequested, domain.BookingConfirmed}
 	err := r.db.WithContext(ctx).Model(&domain.Booking{}).
-		Where("shop_id = ? AND customer_id = ? AND status IN ?", shopID, customerID, active).
+		Where("shop_id = ? AND customer_id = ?", shopID, customerID).
+		Where(
+			"status IN ? OR (status IN ? AND (end_at > ? OR (end_at IS NULL AND (start_at > ? OR queue_date >= ?))))",
+			inProgress, upcoming, now, now, now.AddDate(0, 0, -1).Format("2006-01-02"),
+		).
 		Count(&count).Error
 	return count, err
 }

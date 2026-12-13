@@ -1,12 +1,16 @@
 package repository
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/rohit221990/mandi-backend/pkg/domain"
 	repointerfaces "github.com/rohit221990/mandi-backend/pkg/repository/interfaces"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type bookingConfigRepository struct {
@@ -36,27 +40,67 @@ func (r *bookingConfigRepository) GetOverrides(ctx context.Context, refs []repoi
 	return rows, nil
 }
 
+// UpsertOverride MERGES ovr.Values into the existing override row for
+// (level, ref_id): keys in ovr.Values are set, keys absent are kept, and a key
+// whose value is JSON null is removed (falls back to the next level/default).
+//
+// It used to replace the whole row, so saving one setting silently wiped the
+// others — e.g. toggling "Accepting bookings" erased booking.approvalMode and
+// Auto-confirm flipped back on. The row is locked for the read-merge-write so
+// two quick saves can't overwrite each other.
 func (r *bookingConfigRepository) UpsertOverride(ctx context.Context, ovr domain.BookingConfigOverride) error {
+	var incoming map[string]json.RawMessage
+	if len(ovr.Values) > 0 {
+		if err := json.Unmarshal(ovr.Values, &incoming); err != nil {
+			return fmt.Errorf("decode override values: %w", err)
+		}
+	}
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var existing domain.BookingConfigOverride
-		q := tx.Where("level = ? AND COALESCE(ref_id,'') = ?", ovr.Level, derefOr(ovr.RefID, ""))
-		err := q.First(&existing).Error
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("level = ? AND COALESCE(ref_id,'') = ?", ovr.Level, derefOr(ovr.RefID, "")).
+			First(&existing).Error
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+
+		merged := map[string]json.RawMessage{}
+		found := err == nil
+		if found && len(existing.Values) > 0 {
+			if err := json.Unmarshal(existing.Values, &merged); err != nil {
+				return fmt.Errorf("decode existing override %s: %w", existing.ID, err)
+			}
+		}
+		for k, v := range incoming {
+			if isJSONNull(v) {
+				delete(merged, k)
+				continue
+			}
+			merged[k] = v
+		}
+		raw, err := json.Marshal(merged)
+		if err != nil {
+			return err
+		}
+
+		if !found {
 			if ovr.ID == "" {
 				ovr.ID = domain.NewID(domain.PrefixBookingConfigOvr)
 			}
+			ovr.Values = raw
 			return tx.Create(&ovr).Error
 		}
 		return tx.Model(&domain.BookingConfigOverride{}).
 			Where("id = ?", existing.ID).
 			Updates(map[string]any{
-				"values":     ovr.Values,
+				"values":     json.RawMessage(raw),
 				"updated_by": ovr.UpdatedBy,
 			}).Error
 	})
+}
+
+func isJSONNull(v json.RawMessage) bool {
+	return len(bytes.TrimSpace(v)) == 0 || bytes.Equal(bytes.TrimSpace(v), []byte("null"))
 }
 
 func (r *bookingConfigRepository) UpsertConfigKeys(ctx context.Context, keys []domain.BookingConfigKey) error {
