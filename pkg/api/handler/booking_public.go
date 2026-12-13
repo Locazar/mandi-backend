@@ -78,6 +78,103 @@ func (h *BookingPublicHandler) ListShopServices(c *gin.Context) {
 	response.SuccessResponse(c, http.StatusOK, "Booking services", svcs)
 }
 
+// bookableRef marks one active, bookable service for the customer home feed.
+type bookableRef struct {
+	ShopID        string `json:"shop_id"`
+	SubCategoryID string `json:"sub_category_id"`
+	ServiceID     string `json:"service_id"`
+	Mode          string `json:"mode"`
+	Name          string `json:"name"`
+}
+
+// ListBookable returns the active services for the given shops that are
+// actually bookable right now — i.e. the seller has enabled the service AND
+// turned booking on for the shop AND it isn't paused for today. Fully batched:
+// one query for the services, one override fetch for all shops' config (via
+// ResolveMany) — no N+1 over the feed. Public: reveals only what's bookable.
+// Pause logic mirrors CreateBooking so the home "Book" buttons never point at a
+// shop that would then reject with ErrBookingPaused.
+func (h *BookingPublicHandler) ListBookable(c *gin.Context) {
+	raw := c.Query("shop_ids")
+	if strings.TrimSpace(raw) == "" {
+		response.SuccessResponse(c, http.StatusOK, "Bookable services", []bookableRef{})
+		return
+	}
+
+	// Trim each id, drop blanks and duplicates, cap the batch.
+	seen := make(map[string]bool)
+	shopIDs := make([]string, 0)
+	for _, part := range strings.Split(raw, ",") {
+		id := strings.TrimSpace(part)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		shopIDs = append(shopIDs, id)
+		if len(shopIDs) >= 60 { // keep the batch bounded
+			break
+		}
+	}
+	if len(shopIDs) == 0 {
+		response.SuccessResponse(c, http.StatusOK, "Bookable services", []bookableRef{})
+		return
+	}
+
+	services, err := h.admin.ListActiveServicesByShops(c.Request.Context(), shopIDs)
+	if err != nil {
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to list bookable services", err, nil)
+		return
+	}
+
+	byShop := make(map[string][]domain.BookingService, len(shopIDs))
+	for _, s := range services {
+		byShop[s.ShopID] = append(byShop[s.ShopID], s)
+	}
+
+	// Resolve config for all shops that have services in ONE override fetch.
+	scopes := make([]interfaces.ConfigScope, 0, len(byShop))
+	for _, shopID := range shopIDs {
+		if len(byShop[shopID]) > 0 {
+			scopes = append(scopes, interfaces.ConfigScope{ShopID: shopID})
+		}
+	}
+	configs, err := h.config.ResolveMany(c.Request.Context(), scopes)
+	if err != nil {
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to resolve booking config", err, nil)
+		return
+	}
+
+	now := time.Now()
+	out := make([]bookableRef, 0, len(services))
+	// Iterate shopIDs (not a map) so the output order is deterministic.
+	for _, shopID := range shopIDs {
+		svcs := byShop[shopID]
+		if len(svcs) == 0 {
+			continue
+		}
+		cfg, ok := configs[interfaces.ConfigScope{ShopID: shopID}]
+		if !ok || !cfg.Bool("booking.enabled") {
+			continue // seller hasn't turned booking on for this shop
+		}
+		// Skip shops paused for today (same check as CreateBooking).
+		if pu := cfg.String("booking.pausedUntil"); pu != "" {
+			if until, perr := time.Parse(time.RFC3339, pu); perr == nil && until.After(now) {
+				continue
+			}
+		}
+		for _, s := range svcs {
+			out = append(out, bookableRef{
+				ShopID:        s.ShopID,
+				SubCategoryID: s.SubCategoryID,
+				ServiceID:     s.ID,
+				Mode:          string(s.Mode),
+				Name:          s.Name,
+			})
+		}
+	}
+	response.SuccessResponse(c, http.StatusOK, "Bookable services", out)
+}
+
 // GetAvailability returns SLOT availability for a shop/service/date.
 func (h *BookingPublicHandler) GetAvailability(c *gin.Context) {
 	shopID := c.Param("shop_id")

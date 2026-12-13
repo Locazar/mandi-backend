@@ -22,6 +22,9 @@ type BookingConfigUseCase interface {
 	// Resolve returns the effective config for a scope (resource ?? service ??
 	// shop ?? category ?? platform default), using a per-scope cache.
 	Resolve(ctx context.Context, scope ConfigScope) (svcbooking.ResolvedConfig, error)
+	// ResolveMany resolves several scopes with a single override fetch (no N+1),
+	// keyed by scope. Honours and fills the same per-scope cache as Resolve.
+	ResolveMany(ctx context.Context, scopes []ConfigScope) (map[ConfigScope]svcbooking.ResolvedConfig, error)
 	// SetOverride validates and persists a set of overrides at one level,
 	// invalidating the cache.
 	SetOverride(ctx context.Context, level domain.ConfigLevel, refID string, values map[string]any, updatedBy string) error
@@ -85,6 +88,7 @@ type EnableServiceInput struct {
 type BookableSubCategory struct {
 	SubCategoryID  string                 `json:"sub_category_id"`
 	Name           string                 `json:"name"`
+	ImageURL       string                 `json:"image_url"`
 	CategoryID     string                 `json:"category_id"`
 	CategoryName   string                 `json:"category_name"`
 	DepartmentID   string                 `json:"department_id"`
@@ -102,6 +106,9 @@ type BookingAdminUseCase interface {
 	ListBookableSubCategories(ctx context.Context, shopID string) ([]BookableSubCategory, error)
 
 	ListServices(ctx context.Context, shopID string, activeOnly bool) ([]domain.BookingService, error)
+	// ListActiveServicesByShops returns active services across several shops
+	// (used to mark bookable services on a customer home feed).
+	ListActiveServicesByShops(ctx context.Context, shopIDs []string) ([]domain.BookingService, error)
 	// EnableService creates or updates the booking_service row for a shop's
 	// sub-category (the per-sub-category toggle).
 	EnableService(ctx context.Context, in EnableServiceInput) (*domain.BookingService, error)

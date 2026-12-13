@@ -62,6 +62,19 @@ func (r *bookingServiceRepository) ListServicesByShop(ctx context.Context, shopI
 	return out, nil
 }
 
+// ListActiveServicesByShops returns the active booking_services for several
+// shops in one query — used to mark bookable services across a home feed.
+func (r *bookingServiceRepository) ListActiveServicesByShops(ctx context.Context, shopIDs []string) ([]domain.BookingService, error) {
+	if len(shopIDs) == 0 {
+		return nil, nil
+	}
+	var out []domain.BookingService
+	err := r.db.WithContext(ctx).
+		Where("shop_id IN ? AND active = ?", shopIDs, true).
+		Find(&out).Error
+	return out, err
+}
+
 func (r *bookingServiceRepository) GetServiceByShopSubCategory(ctx context.Context, shopID, subCategoryID string) (*domain.BookingService, error) {
 	var s domain.BookingService
 	err := r.db.WithContext(ctx).Where("shop_id = ? AND sub_category_id = ?", shopID, subCategoryID).First(&s).Error
@@ -182,6 +195,7 @@ func (r *bookingServiceRepository) ListShopSubCategories(ctx context.Context, sh
 		`SELECT DISTINCT
 		        sc.id,
 		        sc.name,
+		        COALESCE(sc.image_url, '') AS image_url,
 		        sc.category_id,
 		        c.name  AS category_name,
 		        sc.department_id,

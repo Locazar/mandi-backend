@@ -32,6 +32,7 @@ type BookingServiceRepository interface {
 	UpdateService(ctx context.Context, s *domain.BookingService) error
 	GetService(ctx context.Context, id string) (*domain.BookingService, error)
 	ListServicesByShop(ctx context.Context, shopID string, activeOnly bool) ([]domain.BookingService, error)
+	ListActiveServicesByShops(ctx context.Context, shopIDs []string) ([]domain.BookingService, error)
 	GetServiceByShopSubCategory(ctx context.Context, shopID, subCategoryID string) (*domain.BookingService, error)
 
 	// Resources

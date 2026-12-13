@@ -52,7 +52,86 @@ func (uc *bookingConfigUseCase) Resolve(ctx context.Context, scope ucinterfaces.
 	}
 	uc.mu.RUnlock()
 
-	// Build the refs we need, most-specific first.
+	refs := configRefs(scope)
+	rows, err := uc.repo.GetOverrides(ctx, refs)
+	if err != nil {
+		return nil, err
+	}
+	byRef, err := indexOverrideRows(rows)
+	if err != nil {
+		return nil, err
+	}
+
+	resolved := svcbooking.Resolve(layersFor(refs, byRef))
+
+	uc.mu.Lock()
+	uc.cache[key] = cacheEntry{cfg: resolved, exp: time.Now().Add(configCacheTTL)}
+	uc.mu.Unlock()
+	return resolved, nil
+}
+
+// ResolveMany resolves several scopes with a SINGLE override fetch, avoiding an
+// N+1 when marking a batch of shops (e.g. the home feed's "Book" buttons). It
+// uses the same layering as Resolve, honours and fills the per-scope cache, and
+// returns a map keyed by the scope. Scopes already cached cost no DB work.
+func (uc *bookingConfigUseCase) ResolveMany(ctx context.Context, scopes []ucinterfaces.ConfigScope) (map[ucinterfaces.ConfigScope]svcbooking.ResolvedConfig, error) {
+	out := make(map[ucinterfaces.ConfigScope]svcbooking.ResolvedConfig, len(scopes))
+
+	refsByScope := make(map[ucinterfaces.ConfigScope][]repointerfaces.ConfigOverrideRef)
+	refSet := make(map[string]repointerfaces.ConfigOverrideRef)
+	now := time.Now()
+
+	for _, scope := range scopes {
+		if _, done := out[scope]; done {
+			continue // duplicate scope in the input
+		}
+		uc.mu.RLock()
+		cached, ok := uc.cache[scopeKey(scope)]
+		uc.mu.RUnlock()
+		if ok && now.Before(cached.exp) {
+			out[scope] = cached.cfg
+			continue
+		}
+		if _, queued := refsByScope[scope]; queued {
+			continue
+		}
+		refs := configRefs(scope)
+		refsByScope[scope] = refs
+		for _, r := range refs {
+			refSet[string(r.Level)+"|"+r.RefID] = r
+		}
+	}
+
+	if len(refsByScope) == 0 {
+		return out, nil
+	}
+
+	allRefs := make([]repointerfaces.ConfigOverrideRef, 0, len(refSet))
+	for _, r := range refSet {
+		allRefs = append(allRefs, r)
+	}
+	rows, err := uc.repo.GetOverrides(ctx, allRefs)
+	if err != nil {
+		return nil, err
+	}
+	byRef, err := indexOverrideRows(rows)
+	if err != nil {
+		return nil, err
+	}
+
+	uc.mu.Lock()
+	for scope, refs := range refsByScope {
+		resolved := svcbooking.Resolve(layersFor(refs, byRef))
+		out[scope] = resolved
+		uc.cache[scopeKey(scope)] = cacheEntry{cfg: resolved, exp: now.Add(configCacheTTL)}
+	}
+	uc.mu.Unlock()
+	return out, nil
+}
+
+// configRefs lists the override refs for a scope, most-specific first, ending
+// with the platform default.
+func configRefs(scope ucinterfaces.ConfigScope) []repointerfaces.ConfigOverrideRef {
 	var refs []repointerfaces.ConfigOverrideRef
 	if scope.ResourceID != "" {
 		refs = append(refs, repointerfaces.ConfigOverrideRef{Level: domain.ConfigLevelResource, RefID: scope.ResourceID})
@@ -66,14 +145,11 @@ func (uc *bookingConfigUseCase) Resolve(ctx context.Context, scope ucinterfaces.
 	if scope.CategoryID != "" {
 		refs = append(refs, repointerfaces.ConfigOverrideRef{Level: domain.ConfigLevelCategory, RefID: scope.CategoryID})
 	}
-	refs = append(refs, repointerfaces.ConfigOverrideRef{Level: domain.ConfigLevelPlatform, RefID: ""})
+	return append(refs, repointerfaces.ConfigOverrideRef{Level: domain.ConfigLevelPlatform, RefID: ""})
+}
 
-	rows, err := uc.repo.GetOverrides(ctx, refs)
-	if err != nil {
-		return nil, err
-	}
-
-	// Index rows by (level, refID) so we can order them most-specific-first.
+// indexOverrideRows decodes override rows into a (level|refID) → set map.
+func indexOverrideRows(rows []domain.BookingConfigOverride) (map[string]svcbooking.OverrideSet, error) {
 	byRef := make(map[string]svcbooking.OverrideSet, len(rows))
 	for _, row := range rows {
 		set := svcbooking.OverrideSet{}
@@ -82,23 +158,20 @@ func (uc *bookingConfigUseCase) Resolve(ctx context.Context, scope ucinterfaces.
 				return nil, fmt.Errorf("decode override %s/%v: %w", row.Level, row.RefID, err)
 			}
 		}
-		rk := string(row.Level) + "|" + derefStr(row.RefID)
-		byRef[rk] = set
+		byRef[string(row.Level)+"|"+derefStr(row.RefID)] = set
 	}
+	return byRef, nil
+}
 
+// layersFor orders the decoded override sets most-specific-first for a scope.
+func layersFor(refs []repointerfaces.ConfigOverrideRef, byRef map[string]svcbooking.OverrideSet) []svcbooking.OverrideSet {
 	var layers []svcbooking.OverrideSet
 	for _, ref := range refs {
 		if set, ok := byRef[string(ref.Level)+"|"+ref.RefID]; ok {
 			layers = append(layers, set)
 		}
 	}
-
-	resolved := svcbooking.Resolve(layers)
-
-	uc.mu.Lock()
-	uc.cache[key] = cacheEntry{cfg: resolved, exp: time.Now().Add(configCacheTTL)}
-	uc.mu.Unlock()
-	return resolved, nil
+	return layers
 }
 
 func (uc *bookingConfigUseCase) SetOverride(ctx context.Context, level domain.ConfigLevel, refID string, values map[string]any, updatedBy string) error {

@@ -29,6 +29,10 @@ func BookingRoutes(
 		bk.GET("/shops/:shop_id/services", publicH.ListShopServices)
 		bk.GET("/shops/:shop_id/availability", publicH.GetAvailability)
 
+		// Batch: which services across these shops are bookable right now
+		// (seller enabled the service + booking is on). Powers home "Book".
+		bk.GET("/bookable", publicH.ListBookable)
+
 		// Create endpoints accept an optional customer token (AuthenticateUser
 		// also admits admins); customer_id is read from context when present.
 		bk.POST("/create", mw.AuthenticateUser(), publicH.CreateBooking)

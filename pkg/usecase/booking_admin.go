@@ -32,6 +32,10 @@ func (uc *bookingAdminUseCase) ListServices(ctx context.Context, shopID string, 
 	return uc.services.ListServicesByShop(ctx, shopID, activeOnly)
 }
 
+func (uc *bookingAdminUseCase) ListActiveServicesByShops(ctx context.Context, shopIDs []string) ([]domain.BookingService, error) {
+	return uc.services.ListActiveServicesByShops(ctx, shopIDs)
+}
+
 func (uc *bookingAdminUseCase) ListBookableSubCategories(ctx context.Context, shopID string) ([]ucinterfaces.BookableSubCategory, error) {
 	subs, err := uc.services.ListShopSubCategories(ctx, shopID)
 	if err != nil {
@@ -51,6 +55,7 @@ func (uc *bookingAdminUseCase) ListBookableSubCategories(ctx context.Context, sh
 		row := ucinterfaces.BookableSubCategory{
 			SubCategoryID:  sc.ID,
 			Name:           sc.Name,
+			ImageURL:       sc.ImageURL,
 			CategoryID:     sc.CategoryID,
 			CategoryName:   sc.CategoryName,
 			DepartmentID:   sc.DepartmentID,

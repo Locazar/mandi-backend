@@ -339,6 +339,7 @@ func (CustomerBookingProfile) TableName() string { return "customer_booking_prof
 type SubCategoryLite struct {
 	ID             string `json:"id" gorm:"column:id"`
 	Name           string `json:"name" gorm:"column:name"`
+	ImageURL       string `json:"image_url" gorm:"column:image_url"`
 	CategoryID     string `json:"category_id" gorm:"column:category_id"`
 	CategoryName   string `json:"category_name" gorm:"column:category_name"`
 	DepartmentID   string `json:"department_id" gorm:"column:department_id"`
