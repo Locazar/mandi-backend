@@ -314,6 +314,47 @@ func (h *BookingSellerHandler) ListBookings(c *gin.Context) {
 	response.SuccessResponse(c, http.StatusOK, "Bookings", bookings)
 }
 
+// maxBookingRangeDays caps ListBookingsRange so one call can't scan the
+// shop's whole history.
+const maxBookingRangeDays = 62
+
+// ListBookingsRange returns the shop's bookings from `from` to `to`
+// (both YYYY-MM-DD, inclusive, shop-local days) in one call — the seller
+// app's "all upcoming dates" view. Additive: ListBookings is unchanged.
+func (h *BookingSellerHandler) ListBookingsRange(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok {
+		return
+	}
+	loc := time.UTC
+	if cfg, err := h.config.Resolve(c.Request.Context(), interfaces.ConfigScope{ShopID: shopID}); err == nil {
+		if l, lerr := time.LoadLocation(cfg.String("booking.timezone")); lerr == nil {
+			loc = l
+		}
+	}
+	from, err := time.ParseInLocation("2006-01-02", c.Query("from"), loc)
+	if err != nil {
+		response.ErrorResponse(c, http.StatusBadRequest, "Invalid from date (YYYY-MM-DD)", err, nil)
+		return
+	}
+	to, err := time.ParseInLocation("2006-01-02", c.Query("to"), loc)
+	if err != nil {
+		response.ErrorResponse(c, http.StatusBadRequest, "Invalid to date (YYYY-MM-DD)", err, nil)
+		return
+	}
+	end := to.AddDate(0, 0, 1) // inclusive `to`
+	if !end.After(from) || end.Sub(from) > maxBookingRangeDays*24*time.Hour {
+		response.ErrorResponse(c, http.StatusBadRequest, "Invalid date range", nil, nil)
+		return
+	}
+	bookings, err := h.admin.ListShopBookings(c.Request.Context(), shopID, from, end)
+	if err != nil {
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to list bookings", err, nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "Bookings", bookings)
+}
+
 type createWalkInRequest struct {
 	ServiceIDs []string `json:"service_ids" binding:"required"`
 	ResourceID string   `json:"resource_id"`

@@ -69,6 +69,7 @@ func BookingRoutes(
 		seller.POST("/availability", sellerH.SetAvailabilityRule)
 
 		seller.GET("/bookings", sellerH.ListBookings)
+		seller.GET("/bookings/range", sellerH.ListBookingsRange)
 		seller.POST("/bookings", sellerH.CreateWalkIn)
 		seller.POST("/bookings/:id/:action", sellerH.BookingAction)
 
