@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/lib/pq"
 	"github.com/rohit221990/mandi-backend/pkg/domain"
 	repointerfaces "github.com/rohit221990/mandi-backend/pkg/repository/interfaces"
 	"gorm.io/gorm"
@@ -88,6 +89,12 @@ func (r *bookingServiceRepository) CreateResource(ctx context.Context, res *doma
 	if res.ID == "" {
 		res.ID = domain.NewID(domain.PrefixBookingResource)
 	}
+	// service_ids is NOT NULL with a DB default of '{}', but GORM sends every
+	// non-omitted field's Go zero value explicitly — a nil slice becomes SQL
+	// NULL, bypassing that default entirely and violating the constraint.
+	if res.ServiceIDs == nil {
+		res.ServiceIDs = pq.StringArray{}
+	}
 	return r.db.WithContext(ctx).Create(res).Error
 }
 
@@ -121,12 +128,16 @@ func (r *bookingServiceRepository) GetShopHours(ctx context.Context, shopID stri
 }
 
 func (r *bookingServiceRepository) UpdateResource(ctx context.Context, res *domain.BookingResource) error {
+	serviceIDs := res.ServiceIDs
+	if serviceIDs == nil {
+		serviceIDs = pq.StringArray{} // same NOT NULL concern as CreateResource
+	}
 	// Scope by shop_id so a seller can only update their own shop's resources.
 	result := r.db.WithContext(ctx).Model(&domain.BookingResource{}).
 		Where("id = ? AND shop_id = ?", res.ID, res.ShopID).Updates(map[string]any{
 		"type":        res.Type,
 		"name":        res.Name,
-		"service_ids": res.ServiceIDs,
+		"service_ids": serviceIDs,
 		"capacity":    res.Capacity,
 		"active":      res.Active,
 	})

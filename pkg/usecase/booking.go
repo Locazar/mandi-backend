@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lib/pq"
 	"github.com/rohit221990/mandi-backend/pkg/api/handler/request"
 	"github.com/rohit221990/mandi-backend/pkg/domain"
 	repointerfaces "github.com/rohit221990/mandi-backend/pkg/repository/interfaces"
@@ -672,12 +673,18 @@ func defaultResourceID(shopID string) string {
 func (uc *bookingUseCase) ensureDefaultResource(ctx context.Context, shopID string) (*domain.BookingResource, error) {
 	id := defaultResourceID(shopID)
 	res := &domain.BookingResource{
-		ID:       id,
-		ShopID:   shopID,
-		Type:     domain.ResourceStaff,
-		Name:     "Default",
-		Capacity: 1,
-		Active:   true,
+		ID:     id,
+		ShopID: shopID,
+		Type:   domain.ResourceStaff,
+		Name:   "Default",
+		// A nil pq.StringArray serialises as SQL NULL, not the column's DB
+		// DEFAULT '{}' — GORM sends every non-omitted field explicitly, bypassing
+		// the default. The column is NOT NULL, so this must be a real (empty,
+		// non-nil) array: "serves every service" (resourceCanServe treats an
+		// empty list as unrestricted).
+		ServiceIDs: pq.StringArray{},
+		Capacity:   1,
+		Active:     true,
 	}
 	if err := uc.services.CreateResource(ctx, res); err != nil {
 		// Most likely a concurrent create on the same deterministic id — re-read.
