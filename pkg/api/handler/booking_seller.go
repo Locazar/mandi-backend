@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rohit221990/mandi-backend/pkg/api/handler/response"
 	"github.com/rohit221990/mandi-backend/pkg/domain"
+	"github.com/rohit221990/mandi-backend/pkg/service/cloud"
 	"github.com/rohit221990/mandi-backend/pkg/usecase/interfaces"
 )
 
@@ -18,6 +19,9 @@ type BookingSellerHandler struct {
 	booking interfaces.BookingUseCase
 	// icsSecret must match BookingPublicHandler's — see booking_calendar_feed.go.
 	icsSecret string
+	// cloudService turns stored image keys into public URLs (same resolver
+	// the catalog/offers APIs use), so clients never guess the bucket.
+	cloudService cloud.CloudService
 }
 
 func NewBookingSellerHandler(
@@ -25,8 +29,15 @@ func NewBookingSellerHandler(
 	config interfaces.BookingConfigUseCase,
 	booking interfaces.BookingUseCase,
 	icsSecret string,
+	cloudService cloud.CloudService,
 ) *BookingSellerHandler {
-	return &BookingSellerHandler{admin: admin, config: config, booking: booking, icsSecret: icsSecret}
+	return &BookingSellerHandler{
+		admin:        admin,
+		config:       config,
+		booking:      booking,
+		icsSecret:    icsSecret,
+		cloudService: cloudService,
+	}
 }
 
 // GetCalendarFeedURL returns the path+query for this shop's public, token-
@@ -110,6 +121,13 @@ func (h *BookingSellerHandler) ListSubCategories(c *gin.Context) {
 	if err != nil {
 		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to list sub-categories", err, nil)
 		return
+	}
+	// image_url is stored as a bare object key ("sub-categories/x.jpg");
+	// return a full public URL like the catalog API does.
+	if h.cloudService != nil {
+		for i := range subs {
+			subs[i].ImageURL = cloud.ResolveURL(h.cloudService, subs[i].ImageURL)
+		}
 	}
 	response.SuccessResponse(c, http.StatusOK, "Sub-categories", subs)
 }

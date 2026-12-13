@@ -36,7 +36,7 @@ func TestBookingRoutes_NoGinConflict(t *testing.T) {
 	// only their method values are attached to the tree).
 	mw := middleware.NewMiddleware(nil)
 	pub := handler.NewBookingPublicHandler(nil, nil, nil, "test-secret")
-	sel := handler.NewBookingSellerHandler(nil, nil, nil, "test-secret")
+	sel := handler.NewBookingSellerHandler(nil, nil, nil, "test-secret", nil)
 	BookingRoutes(api, mw, pub, sel)
 }
 
