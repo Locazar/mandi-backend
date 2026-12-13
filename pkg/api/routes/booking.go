@@ -40,6 +40,10 @@ func BookingRoutes(
 		bk.POST("/create", mw.AuthenticateUser(), publicH.CreateBooking)
 		bk.POST("/token", mw.AuthenticateUser(), publicH.CreateToken)
 
+		// Link the signed-in customer's browser push token to their account so
+		// booking confirm/decline notifications reach the website.
+		bk.POST("/push/register", mw.AuthenticateUser(), publicH.RegisterWebPush)
+
 		// Public status page by code — no auth (unguessable base62 code).
 		pub := bk.Group("/public/b")
 		{

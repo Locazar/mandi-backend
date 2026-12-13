@@ -40,6 +40,9 @@ type BookingServiceRepository interface {
 	GetResource(ctx context.Context, id string) (*domain.BookingResource, error)
 	// GetShopHours returns the shop's open/close window from shop_times.
 	GetShopHours(ctx context.Context, shopID string) (open, close string, found bool, err error)
+	// GetShopName returns the shop's display name ("" if unknown) — used in
+	// customer booking notifications.
+	GetShopName(ctx context.Context, shopID string) (string, error)
 	UpdateResource(ctx context.Context, r *domain.BookingResource) error
 	ListResourcesByShop(ctx context.Context, shopID string, activeOnly bool) ([]domain.BookingResource, error)
 

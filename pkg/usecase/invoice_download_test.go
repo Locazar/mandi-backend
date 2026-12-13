@@ -192,7 +192,7 @@ func (s stubCloud) SaveBytes(_ context.Context, _ []byte, _ cloud.SaveOptions) (
 	return s.key, s.err
 }
 func (s stubCloud) PublicURL(_ string) string { return s.url }
-func (s stubCloud) PresignedURL(_ context.Context, _ string, _ time.Duration) (string, error) {
+func (s stubCloud) PresignedURL(_ context.Context, _ string, _ time.Duration, _ ...string) (string, error) {
 	return s.url, s.err
 }
 func (s stubCloud) DeleteObject(_ context.Context, _ string) error { return nil }

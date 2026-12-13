@@ -16,7 +16,7 @@ func (s stubCS) SaveBytes(ctx context.Context, data []byte, opts SaveOptions) (s
 	return "", nil
 }
 func (s stubCS) PublicURL(k string) string { return s.base + "/" + k }
-func (s stubCS) PresignedURL(ctx context.Context, k string, ttl time.Duration) (string, error) {
+func (s stubCS) PresignedURL(ctx context.Context, k string, ttl time.Duration, _ ...string) (string, error) {
 	return "", nil
 }
 func (s stubCS) DeleteObject(ctx context.Context, k string) error { return nil }

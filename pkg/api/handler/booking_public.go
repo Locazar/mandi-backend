@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/rohit221990/mandi-backend/pkg/api/handler/request"
 	"github.com/rohit221990/mandi-backend/pkg/api/handler/response"
 	"github.com/rohit221990/mandi-backend/pkg/domain"
 	"github.com/rohit221990/mandi-backend/pkg/usecase"
@@ -22,6 +23,9 @@ type BookingPublicHandler struct {
 	// booking_calendar_feed.go) — reuses the existing admin-auth signing key
 	// rather than provisioning a new secret.
 	icsSecret string
+	// notifier stores a customer's website push token so booking updates
+	// (confirmed / declined) reach their browser.
+	notifier interfaces.NotificationUseCase
 }
 
 func NewBookingPublicHandler(
@@ -29,8 +33,9 @@ func NewBookingPublicHandler(
 	config interfaces.BookingConfigUseCase,
 	admin interfaces.BookingAdminUseCase,
 	icsSecret string,
+	notifier interfaces.NotificationUseCase,
 ) *BookingPublicHandler {
-	return &BookingPublicHandler{booking: booking, config: config, admin: admin, icsSecret: icsSecret}
+	return &BookingPublicHandler{booking: booking, config: config, admin: admin, icsSecret: icsSecret, notifier: notifier}
 }
 
 // bookingErrStatus maps usecase sentinel errors to HTTP status codes.
@@ -305,4 +310,39 @@ func (h *BookingPublicHandler) transitionByCode(c *gin.Context, to domain.Bookin
 		return
 	}
 	response.SuccessResponse(c, http.StatusOK, "Booking updated", updated)
+}
+
+type registerWebPushRequest struct {
+	Token string `json:"token" binding:"required"`
+}
+
+// RegisterWebPush links the signed-in customer's browser push token to their
+// account (owner_type "user", platform "web"), so booking confirmations and
+// declines reach the website as notifications. The owner is taken from the
+// auth token — never from the request body.
+func (h *BookingPublicHandler) RegisterWebPush(c *gin.Context) {
+	userID := c.GetString("userId")
+	if userID == "" {
+		response.ErrorResponse(c, http.StatusUnauthorized, "Sign in required", nil, nil)
+		return
+	}
+	var req registerWebPushRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.ErrorResponse(c, http.StatusBadRequest, "Validation failed", err, nil)
+		return
+	}
+	if h.notifier == nil {
+		response.ErrorResponse(c, http.StatusServiceUnavailable, "Notifications unavailable", nil, nil)
+		return
+	}
+	if err := h.notifier.RegisterDeviceToken(c.Request.Context(), request.NotificationDeviceToken{
+		OwnerID:   userID,
+		OwnerType: "user",
+		Token:     req.Token,
+		Platform:  "web",
+	}); err != nil {
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to register for notifications", err, nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "Registered for booking notifications")
 }

@@ -109,6 +109,14 @@ func (r *bookingServiceRepository) GetResource(ctx context.Context, id string) (
 // GetShopHours returns the shop's configured open/close window (the most recent
 // shop_times row). found is false when the shop has no timing on file, so the
 // caller can fall back to a default window.
+func (r *bookingServiceRepository) GetShopName(ctx context.Context, shopID string) (string, error) {
+	var name string
+	err := r.db.WithContext(ctx).Raw(
+		`SELECT COALESCE(shop_name, '') FROM shop_details WHERE id = $1 LIMIT 1`, shopID,
+	).Scan(&name).Error
+	return name, err
+}
+
 func (r *bookingServiceRepository) GetShopHours(ctx context.Context, shopID string) (open, close string, found bool, err error) {
 	var row struct {
 		OpenTime  string

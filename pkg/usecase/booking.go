@@ -332,7 +332,7 @@ func (uc *bookingUseCase) CreateBooking(ctx context.Context, in ucinterfaces.Cre
 		if err == nil {
 			_ = uc.appendCreatedEvent(ctx, b, in.Source)
 			if !sellerInitiated(in.Source) {
-				uc.notifySeller(b, "booking_created", "New booking!", "A new appointment has been scheduled.")
+				uc.notifyNewBooking(b)
 			}
 			return b, nil
 		}
@@ -417,7 +417,7 @@ func (uc *bookingUseCase) CreateToken(ctx context.Context, shopID, serviceID, cu
 		if err == nil {
 			_ = uc.appendCreatedEvent(ctx, b, source)
 			if !sellerInitiated(source) {
-				uc.notifySeller(b, "booking_created", "New token!", "A new token has joined the queue.")
+				uc.notifyNewBooking(b)
 			}
 			return b, nil
 		}
@@ -495,23 +495,17 @@ func (uc *bookingUseCase) Transition(ctx context.Context, bookingID, requireShop
 	// Best-effort notifications (spec §8): scheduled is handled at create; here
 	// we cover confirmed and cancelled. A cancellation's notification includes
 	// the seller's note when one was given, so the customer sees why.
-	withReason := func(body string) string {
-		if note != "" {
-			return body + " Reason: " + note
-		}
-		return body
-	}
 	switch to {
 	case domain.BookingConfirmed:
-		uc.notifyCustomer(b, "booking_confirmed", "Booking confirmed", "Your appointment has been confirmed.")
+		uc.notifyCustomerOutcome(b, "booking_confirmed", "")
 	case domain.BookingCancelledByCustomer:
-		uc.notifySeller(b, "booking_cancelled", "Booking cancelled", "A customer cancelled their appointment.")
+		uc.notifySeller(b, "booking_cancelled", "Booking cancelled", "A customer cancelled their appointment.", "booked")
 	case domain.BookingCancelledBySeller, domain.BookingDeclined:
-		uc.notifyCustomer(b, "booking_cancelled", "Booking cancelled", withReason("Your appointment has been cancelled."))
+		uc.notifyCustomerOutcome(b, "booking_cancelled", note)
 		// Self-ack: confirms the cancel went through, visible on any of the
 		// seller's signed-in devices.
 		if actor == domain.ActorSeller {
-			uc.notifySeller(b, "booking_cancelled_ack", "Booking cancelled", "You cancelled this booking.")
+			uc.notifySeller(b, "booking_cancelled_ack", "Booking cancelled", "You cancelled this booking.", "booked")
 		}
 	}
 	return b, nil
@@ -764,8 +758,9 @@ func randBase62(n int) (string, error) {
 }
 
 // notifySeller sends a best-effort FCM push to the shop's seller (fire-and-
-// forget on a detached context so it never adds latency to or fails the booking).
-func (uc *bookingUseCase) notifySeller(b *domain.Booking, eventType, title, body string) {
+// forget). `tab` tells the seller app which Appointments tab to open
+// ("requests" or "booked"); booking_code lets it highlight the booking.
+func (uc *bookingUseCase) notifySeller(b *domain.Booking, eventType, title, body, tab string) {
 	if uc.notifier == nil {
 		return
 	}
@@ -787,21 +782,107 @@ func (uc *bookingUseCase) notifySeller(b *domain.Booking, eventType, title, body
 			Data: map[string]string{
 				"event_type":   eventType,
 				"route":        "/appointments",
+				"tab":          tab,
 				"sound":        sound,
 				"booking_code": code,
+				"booking_id":   id,
 				"document_id":  id,
 			},
 		})
 	}()
 }
 
+// notifyNewBooking tells the seller about a booking a customer just made:
+// "New booking request" when it waits for the seller (approval mode REQUEST),
+// "New booking confirmed" when it was auto-confirmed — and, for an
+// auto-confirmed booking, also tells the customer it's confirmed.
+func (uc *bookingUseCase) notifyNewBooking(b *domain.Booking) {
+	if uc.notifier == nil {
+		return
+	}
+	bb := *b
+	go func() {
+		ctx := context.Background()
+		d := uc.describeBooking(ctx, &bb)
+		who := bb.CustomerName
+		if who == "" {
+			who = "A customer"
+		}
+		parts := []string{who}
+		if d.services != "" {
+			parts = append(parts, d.services)
+		}
+		if d.when != "" {
+			parts = append(parts, d.when)
+		}
+		summary := strings.Join(parts, " · ")
+
+		if bb.Status == domain.BookingRequested {
+			uc.notifySeller(&bb, "booking_created", "New booking request",
+				summary+". Tap to confirm or decline.", "requests")
+			return
+		}
+		title := "New booking confirmed"
+		if bb.Mode == domain.BookingModeToken && bb.TokenNumber != nil {
+			title = fmt.Sprintf("New token #%d", *bb.TokenNumber)
+		}
+		uc.notifySeller(&bb, "booking_created", title, summary+".", "booked")
+		// Auto-confirmed: the customer gets their confirmation right away.
+		uc.notifyCustomerOutcome(&bb, "booking_confirmed", "")
+	}()
+}
+
+// notifyCustomerOutcome tells the customer their booking was confirmed or
+// declined/cancelled, naming the shop, service and time, with a link to the
+// booking's status page (opened by the website's push click handler).
+func (uc *bookingUseCase) notifyCustomerOutcome(b *domain.Booking, eventType, reason string) {
+	if uc.notifier == nil || b.CustomerID == nil || *b.CustomerID == "" {
+		return
+	}
+	bb := *b
+	go func() {
+		ctx := context.Background()
+		d := uc.describeBooking(ctx, &bb)
+		what := d.services
+		if what == "" {
+			what = "appointment"
+		}
+		where := ""
+		if d.shopName != "" {
+			where = " at " + d.shopName
+		}
+		when := ""
+		if d.when != "" {
+			when = " on " + d.when
+		}
+
+		var title, body string
+		switch {
+		case eventType == "booking_confirmed":
+			title = "Booking confirmed"
+			body = fmt.Sprintf("Your %s%s%s is confirmed.", what, where, when)
+		case bb.Status == domain.BookingDeclined:
+			title = "Booking declined"
+			body = fmt.Sprintf("Your %s%s%s was declined by the shop.", what, where, when)
+		default:
+			title = "Booking cancelled"
+			body = fmt.Sprintf("Your %s%s%s was cancelled by the shop.", what, where, when)
+		}
+		if reason != "" && eventType != "booking_confirmed" {
+			body += " Reason: " + reason
+		}
+		uc.notifyCustomer(&bb, eventType, title, body)
+	}()
+}
+
 // notifyCustomer sends a best-effort FCM push to the booking's customer, when
-// one is linked. Same fire-and-forget semantics as notifySeller.
+// one is linked — to their app and to any browser they enabled website
+// notifications on. `link` opens the booking's status page on tap.
 func (uc *bookingUseCase) notifyCustomer(b *domain.Booking, eventType, title, body string) {
 	if uc.notifier == nil || b.CustomerID == nil || *b.CustomerID == "" {
 		return
 	}
-	customerID, code, id := *b.CustomerID, b.Code, b.ID
+	customerID, code, id, status := *b.CustomerID, b.Code, b.ID, string(b.Status)
 	go func() {
 		_, _ = uc.notifier.SendPushNotification(context.Background(), request.SendPushRequest{
 			OwnerID:   customerID,
@@ -810,12 +891,52 @@ func (uc *bookingUseCase) notifyCustomer(b *domain.Booking, eventType, title, bo
 			Body:      body,
 			EventType: eventType,
 			Data: map[string]string{
-				"event_type":   eventType,
-				"booking_code": code,
-				"document_id":  id,
+				"event_type":     eventType,
+				"booking_code":   code,
+				"booking_status": status,
+				"document_id":    id,
+				"link":           "/b/" + code,
 			},
 		})
 	}()
+}
+
+type bookingDescription struct {
+	services string // "Threading" / "Threading, Facial"
+	when     string // "Tue, 16 Dec, 10:00 AM" (shop-local) / "Token #4, Tue, 16 Dec"
+	shopName string
+}
+
+// describeBooking resolves the human-readable bits of a notification. Every
+// lookup is best-effort: a failure just leaves that part out.
+func (uc *bookingUseCase) describeBooking(ctx context.Context, b *domain.Booking) bookingDescription {
+	var d bookingDescription
+	if svcs, err := uc.loadServices(ctx, b.ShopID, b.ServiceIDs); err == nil {
+		names := make([]string, 0, len(svcs))
+		for _, s := range svcs {
+			if s.Name != "" {
+				names = append(names, s.Name)
+			}
+		}
+		d.services = strings.Join(names, ", ")
+	}
+	location := time.UTC
+	if cfg, err := uc.config.Resolve(ctx, ucinterfaces.ConfigScope{ShopID: b.ShopID}); err == nil {
+		location = loc(cfg)
+	}
+	switch {
+	case b.StartAt != nil:
+		d.when = b.StartAt.In(location).Format("Mon, 2 Jan, 3:04 PM")
+	case b.QueueDate != nil:
+		d.when = b.QueueDate.Format("Mon, 2 Jan")
+		if b.TokenNumber != nil {
+			d.when = fmt.Sprintf("Token #%d, %s", *b.TokenNumber, d.when)
+		}
+	}
+	if name, err := uc.services.GetShopName(ctx, b.ShopID); err == nil {
+		d.shopName = name
+	}
+	return d
 }
 
 func (uc *bookingUseCase) appendCreatedEvent(ctx context.Context, b *domain.Booking, source domain.BookingSource) error {
