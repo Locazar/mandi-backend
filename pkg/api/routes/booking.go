@@ -50,6 +50,9 @@ func BookingRoutes(
 			pub.GET("/:code", publicH.GetStatus)
 			pub.POST("/:code/cancel", publicH.CancelByCode)
 			pub.POST("/:code/checkin", publicH.CheckinByCode)
+			// Customer feedback after a completed visit (one per booking).
+			pub.GET("/:code/feedback", publicH.GetFeedback)
+			pub.POST("/:code/feedback", publicH.SubmitFeedback)
 		}
 
 		// Public, token-gated .ics subscription feed — "share the calendar with
@@ -76,6 +79,13 @@ func BookingRoutes(
 		seller.GET("/bookings/range", sellerH.ListBookingsRange)
 		seller.POST("/bookings", sellerH.CreateWalkIn)
 		seller.POST("/bookings/:id/:action", sellerH.BookingAction)
+
+		// Service desk. Separate prefixes so nothing can collide with
+		// /bookings/:id/:action above.
+		seller.POST("/walk-ins", sellerH.StartWalkIn)
+		seller.POST("/assignments/:id", sellerH.AssignResource)
+		seller.GET("/visits/:id", sellerH.GetVisit)
+		seller.PUT("/visits/:id", sellerH.SaveVisit)
 
 		seller.GET("/calendar-feed-url", sellerH.GetCalendarFeedURL)
 	}

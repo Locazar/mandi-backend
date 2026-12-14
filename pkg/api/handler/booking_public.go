@@ -12,6 +12,7 @@ import (
 	"github.com/rohit221990/mandi-backend/pkg/domain"
 	"github.com/rohit221990/mandi-backend/pkg/usecase"
 	"github.com/rohit221990/mandi-backend/pkg/usecase/interfaces"
+	"gorm.io/gorm"
 )
 
 // BookingPublicHandler serves the customer-facing booking endpoints.
@@ -52,6 +53,13 @@ func bookingErrStatus(err error) int {
 		return http.StatusConflict
 	case errors.Is(err, usecase.ErrBookingForbidden):
 		return http.StatusNotFound // don't leak that a booking exists at another shop
+	case errors.Is(err, usecase.ErrInvalidInput), errors.Is(err, usecase.ErrNotCompleted),
+		errors.Is(err, usecase.ErrFeedbackClosed):
+		return http.StatusBadRequest
+	case errors.Is(err, usecase.ErrFeedbackExists):
+		return http.StatusConflict
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return http.StatusNotFound
 	default:
 		return http.StatusInternalServerError
 	}

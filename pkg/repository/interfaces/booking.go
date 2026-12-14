@@ -104,4 +104,16 @@ type BookingRepository interface {
 	// Events
 	AppendEvent(ctx context.Context, e *domain.BookingEvent) error
 	ListEvents(ctx context.Context, bookingID string) ([]domain.BookingEvent, error)
+
+	// UpdateBookingResource reassigns the provider (resource) of a booking and
+	// writes an audit event; returns ErrBookingOverlap on a time conflict.
+	UpdateBookingResource(ctx context.Context, bookingID, resourceID string, event *domain.BookingEvent) error
+
+	// Visit summary + customer feedback (one row each per booking). The Get
+	// methods return (nil, nil) when no row exists.
+	GetVisit(ctx context.Context, bookingID string) (*domain.BookingVisit, error)
+	UpsertVisit(ctx context.Context, v *domain.BookingVisit) error
+	GetFeedback(ctx context.Context, bookingID string) (*domain.BookingFeedback, error)
+	// CreateFeedback returns ErrBookingDuplicate if feedback already exists.
+	CreateFeedback(ctx context.Context, f *domain.BookingFeedback) error
 }

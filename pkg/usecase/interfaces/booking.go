@@ -73,6 +73,71 @@ type BookingUseCase interface {
 	// used for cancellations, surfaced to the customer in-notification and on
 	// the booking record (CancelReason), and to the seller as a self-ack.
 	Transition(ctx context.Context, bookingID, requireShopID string, to domain.BookingStatus, actor domain.BookingEventActor, reason, note string) (*domain.Booking, error)
+
+	// StartWalkIn records a walk-in customer whose service starts now. It holds
+	// no slot (start_at/end_at stay empty), so it never moves or blocks booked
+	// appointments; it shows in today's list via queue_date.
+	StartWalkIn(ctx context.Context, in StartWalkInInput) (*domain.Booking, error)
+	// AssignResource changes who is providing the service for an active
+	// booking. Returns ErrSlotTaken if the new provider is booked at that time.
+	AssignResource(ctx context.Context, shopID, bookingID, resourceID string) (*domain.Booking, error)
+
+	// GetVisit returns the seller's visit record and the customer's feedback
+	// (either may be nil) for a booking at shopID.
+	GetVisit(ctx context.Context, shopID, bookingID string) (*VisitDetail, error)
+	// SaveVisit stores the optional bill/payment/note for a completed booking.
+	SaveVisit(ctx context.Context, shopID, bookingID string, in SaveVisitInput) (*domain.BookingVisit, error)
+
+	// GetFeedbackPage returns what the public feedback page needs, by code.
+	GetFeedbackPage(ctx context.Context, code string) (*FeedbackPage, error)
+	// SubmitFeedback stores the customer's rating for a completed booking.
+	SubmitFeedback(ctx context.Context, code string, in SubmitFeedbackInput) (*domain.BookingFeedback, error)
+}
+
+// StartWalkInInput is a walk-in whose service starts immediately.
+type StartWalkInInput struct {
+	ShopID     string
+	ServiceIDs []string // optional
+	ResourceID string   // optional; defaults to the only active provider
+	Name       string   // optional; defaults to "Walk-in"
+	Phone      string   // optional
+}
+
+// SaveVisitInput is the optional bill + notes recorded after a service.
+type SaveVisitInput struct {
+	Lines           []domain.VisitLine
+	DiscountMinor   int64
+	PaymentMethod   string // "", CASH, UPI, CARD
+	PrivateNote     string
+	RebookAfterDays int // 0 = no reminder
+}
+
+// VisitDetail is the seller's view of a finished booking.
+type VisitDetail struct {
+	Visit    *domain.BookingVisit    `json:"visit"`
+	Feedback *domain.BookingFeedback `json:"feedback"`
+}
+
+// SubmitFeedbackInput is a customer's rating.
+type SubmitFeedbackInput struct {
+	Rating  int
+	Tags    []string
+	Comment string
+}
+
+// FeedbackPage is the customer-safe data for the public feedback page. It
+// carries no phone numbers or private seller notes.
+type FeedbackPage struct {
+	Code         string     `json:"code"`
+	Status       string     `json:"status"`
+	Eligible     bool       `json:"eligible"`
+	Submitted    bool       `json:"submitted"`
+	ShopName     string     `json:"shop_name"`
+	Services     string     `json:"services"`
+	ProviderName string     `json:"provider_name"`
+	CustomerName string     `json:"customer_name"`
+	CompletedAt  *time.Time `json:"completed_at"`
+	Rating       int        `json:"rating,omitempty"`
 }
 
 // EnableServiceInput toggles a sub-category into appointment scheduling.
