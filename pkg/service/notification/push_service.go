@@ -104,6 +104,7 @@ func (s *FCMPushService) SendToTokens(
 		imageURL = strings.TrimSpace(data["product_image_url"])
 	}
 
+	channelID, sound, defaultSound := androidChannelAndSound(data)
 	msg := &messaging.MulticastMessage{
 		Tokens: tokens,
 		Notification: &messaging.Notification{
@@ -116,14 +117,14 @@ func (s *FCMPushService) SendToTokens(
 			Priority: "high",
 			TTL:      ptrDuration(24 * time.Hour),
 			Notification: &messaging.AndroidNotification{
-				ChannelID:    "high_importance_channel",
+				ChannelID:    channelID,
 				Priority:     messaging.PriorityHigh,
 				Title:        title,
 				Body:         body,
 				ClickAction:  "FLUTTER_NOTIFICATION_CLICK",
 				ImageURL:     imageURL,
-				Sound:        "default",
-				DefaultSound: true,
+				Sound:        sound,
+				DefaultSound: defaultSound,
 			},
 		},
 		APNS: &messaging.APNSConfig{
@@ -230,6 +231,7 @@ func (s *FCMPushService) SendToOwnerViaFirestore(
 	}
 
 	// Send and collect invalid tokens for cleanup.
+	fsChannelID, fsSound, fsDefaultSound := androidChannelAndSound(data)
 	msg := &messaging.MulticastMessage{
 		Tokens:       tokens,
 		Notification: &messaging.Notification{Title: title, Body: body, ImageURL: imageURL},
@@ -238,11 +240,13 @@ func (s *FCMPushService) SendToOwnerViaFirestore(
 			Priority: "high",
 			TTL:      ptrDuration(24 * time.Hour),
 			Notification: &messaging.AndroidNotification{
-				Title:       title,
-				Body:        body,
-				ClickAction: "FLUTTER_NOTIFICATION_CLICK",
-				ImageURL:    imageURL,
-				Sound:       "default",
+				ChannelID:    fsChannelID,
+				Title:        title,
+				Body:         body,
+				ClickAction:  "FLUTTER_NOTIFICATION_CLICK",
+				ImageURL:     imageURL,
+				Sound:        fsSound,
+				DefaultSound: fsDefaultSound,
 			},
 		},
 		APNS: &messaging.APNSConfig{
@@ -462,4 +466,20 @@ func (s *FCMPushService) SubscribeToTopic(ctx context.Context, topic string, tok
 		return fmt.Errorf("token rejected by FCM: %s", resp.Errors[0].Reason)
 	}
 	return nil
+}
+
+// androidChannelAndSound picks the Android channel and sound for a push.
+// A sender that targets a dedicated app channel (the seller app's booking
+// alerts) puts its id in data["android_channel_id"] and the raw sound name in
+// data["sound"]; everything else keeps the shared default channel and sound.
+// Without this, pushes that arrive while the app is closed land on the default
+// channel and ignore the custom chime.
+func androidChannelAndSound(data map[string]string) (channelID, sound string, defaultSound bool) {
+	if ch := strings.TrimSpace(data["android_channel_id"]); ch != "" {
+		if snd := strings.TrimSpace(data["sound"]); snd != "" {
+			return ch, snd, false
+		}
+		return ch, "default", true
+	}
+	return "high_importance_channel", "default", true
 }

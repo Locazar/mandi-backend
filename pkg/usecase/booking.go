@@ -757,6 +757,9 @@ func randBase62(n int) (string, error) {
 	return string(out), nil
 }
 
+// sellerBookingChannelID is the seller app's booking alert channel.
+const sellerBookingChannelID = "booking_channel_v2"
+
 // notifySeller sends a best-effort FCM push to the shop's seller (fire-and-
 // forget). `tab` tells the seller app which Appointments tab to open
 // ("requests" or "booked"); booking_code lets it highlight the booking.
@@ -780,13 +783,16 @@ func (uc *bookingUseCase) notifySeller(b *domain.Booking, eventType, title, body
 			Body:      body,
 			EventType: eventType,
 			Data: map[string]string{
-				"event_type":   eventType,
-				"route":        "/appointments",
-				"tab":          tab,
-				"sound":        sound,
-				"booking_code": code,
-				"booking_id":   id,
-				"document_id":  id,
+				"event_type": eventType,
+				"route":      "/appointments",
+				"tab":        tab,
+				"sound":      sound,
+				// Seller app channel (versioned: Android fixes a channel's sound
+				// at creation). Keep in sync with kBookingChannelId in seller-app.
+				"android_channel_id": sellerBookingChannelID,
+				"booking_code":       code,
+				"booking_id":         id,
+				"document_id":        id,
 			},
 		})
 	}()
