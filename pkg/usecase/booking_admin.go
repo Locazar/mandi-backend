@@ -81,6 +81,11 @@ func (uc *bookingAdminUseCase) EnableService(ctx context.Context, in ucinterface
 	if in.Location == "" {
 		in.Location = domain.LocationInShop
 	}
+	if in.SlotStepMin != nil {
+		if err := ValidateSlotStep(*in.SlotStepMin); err != nil {
+			return nil, err
+		}
+	}
 
 	existing, err := uc.services.GetServiceByShopSubCategory(ctx, in.ShopID, in.SubCategoryID)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -93,6 +98,9 @@ func (uc *bookingAdminUseCase) EnableService(ctx context.Context, in ucinterface
 		existing.PriceDisplayAmountMinor = in.PriceMinor
 		existing.Location = in.Location
 		existing.Active = in.Active
+		if in.SlotStepMin != nil {
+			existing.SlotStepMin = *in.SlotStepMin
+		}
 		if err := uc.services.UpdateService(ctx, existing); err != nil {
 			return nil, err
 		}
@@ -109,6 +117,9 @@ func (uc *bookingAdminUseCase) EnableService(ctx context.Context, in ucinterface
 		PriceDisplayCurrency:    "INR",
 		Location:                in.Location,
 		Active:                  in.Active,
+	}
+	if in.SlotStepMin != nil {
+		svc.SlotStepMin = *in.SlotStepMin
 	}
 	if err := uc.services.CreateService(ctx, svc); err != nil {
 		return nil, err
@@ -169,4 +180,18 @@ func (uc *bookingAdminUseCase) assertScopeOwnedByShop(ctx context.Context, shopI
 
 func (uc *bookingAdminUseCase) ListShopBookings(ctx context.Context, shopID string, from, to time.Time) ([]domain.Booking, error) {
 	return uc.bookings.ListBookingsByShopDate(ctx, shopID, from, to)
+}
+
+// Slot gap limits the seller may choose, in minutes.
+const (
+	minSlotStepMin = 5
+	maxSlotStepMin = 240
+)
+
+// ValidateSlotStep accepts 0 (use the default) or 5–240 minutes.
+func ValidateSlotStep(min int) error {
+	if min == 0 || (min >= minSlotStepMin && min <= maxSlotStepMin) {
+		return nil
+	}
+	return fmt.Errorf("slot gap must be between %d and %d minutes", minSlotStepMin, maxSlotStepMin)
 }

@@ -256,6 +256,10 @@ type EnableServiceInput struct {
 	PriceMinor      int64
 	Location        domain.ServiceLocation
 	Active          bool
+	// SlotStepMin is the gap between start times customers can pick. Nil
+	// leaves an existing service's value untouched (older seller apps don't
+	// send it); 0 clears it back to the default.
+	SlotStepMin *int
 }
 
 // BookableSubCategory is one of a shop's sub-categories with its current

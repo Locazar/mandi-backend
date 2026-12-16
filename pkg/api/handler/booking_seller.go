@@ -154,6 +154,8 @@ type enableServiceRequest struct {
 	PriceMinor      int64  `json:"price_minor"`
 	Location        string `json:"location"`
 	Active          bool   `json:"active"`
+	// SlotStepMin: minutes between bookable start times; omit to leave as is.
+	SlotStepMin *int `json:"slot_step_min"`
 }
 
 // EnableService toggles a sub-category into appointment scheduling.
@@ -176,6 +178,7 @@ func (h *BookingSellerHandler) EnableService(c *gin.Context) {
 		PriceMinor:      req.PriceMinor,
 		Location:        domain.ServiceLocation(req.Location),
 		Active:          req.Active,
+		SlotStepMin:     req.SlotStepMin,
 	})
 	if err != nil {
 		response.ErrorResponse(c, http.StatusBadRequest, "Failed to save service", err, nil)

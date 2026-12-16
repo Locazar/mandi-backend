@@ -40,6 +40,7 @@ func (r *bookingServiceRepository) UpdateService(ctx context.Context, s *domain.
 		"location":                   s.Location,
 		"active":                     s.Active,
 		"sort_order":                 s.SortOrder,
+		"slot_step_min":              s.SlotStepMin,
 	}).Error
 }
 

@@ -142,6 +142,9 @@ func (uc *bookingUseCase) AvailableSlots(ctx context.Context, shopID string, ser
 	}
 
 	stepMin := cfg.Int("slot.stepMin")
+	if own := serviceSlotStep(svcs); own > 0 {
+		stepMin = own // the seller chose this service's gap when adding it
+	}
 	type merged struct{ slot ucinterfaces.AvailabilitySlot }
 	byStart := map[int64]*merged{}
 	var order []int64
@@ -1377,4 +1380,17 @@ func intsToInt64s(in []int) []int64 {
 		out[i] = int64(v)
 	}
 	return out
+}
+
+// serviceSlotStep is the slot gap the seller set on the service(s) being
+// booked, or 0 when none is set. For several services the largest wins, so no
+// service gets a finer grid than its seller wanted.
+func serviceSlotStep(svcs []domain.BookingService) int {
+	step := 0
+	for _, s := range svcs {
+		if s.SlotStepMin > step {
+			step = s.SlotStepMin
+		}
+	}
+	return step
 }

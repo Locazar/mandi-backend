@@ -41,7 +41,7 @@ func setupBookingDB(t *testing.T) *gorm.DB {
 	// Reset the booking schema: every migration down (newest first, errors
 	// ignored: tables may not exist yet), then every migration up, so the real
 	// constraints and columns are exercised.
-	migrations := []string{"000064_booking_core", "000065_booking_cancel_reason", "000066_booking_visit_feedback", "000067_booking_blocks", "000068_booking_rules_phase1", "000069_booking_rules_phase2", "000070_booking_rules_phase3"}
+	migrations := []string{"000064_booking_core", "000065_booking_cancel_reason", "000066_booking_visit_feedback", "000067_booking_blocks", "000068_booking_rules_phase1", "000069_booking_rules_phase2", "000070_booking_rules_phase3", "000072_service_slot_step"}
 	for i := len(migrations) - 1; i >= 0; i-- {
 		if down, err := os.ReadFile("../db/migrations/" + migrations[i] + ".down.sql"); err == nil {
 			gormDB.Exec(string(down))

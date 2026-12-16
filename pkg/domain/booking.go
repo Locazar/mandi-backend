@@ -187,8 +187,12 @@ type BookingService struct {
 	Location                ServiceLocation `json:"location" gorm:"column:location"`
 	Active                  bool            `json:"active" gorm:"column:active"`
 	SortOrder               int             `json:"sort_order" gorm:"column:sort_order"`
-	CreatedAt               time.Time       `json:"created_at" gorm:"column:created_at;autoCreateTime"`
-	UpdatedAt               time.Time       `json:"updated_at" gorm:"column:updated_at;autoUpdateTime"`
+	// SlotStepMin is the gap between this service's bookable start times, set
+	// by the seller when adding the service. 0 means "not set": the default
+	// slot.stepMin applies.
+	SlotStepMin int       `json:"slot_step_min" gorm:"column:slot_step_min"`
+	CreatedAt   time.Time `json:"created_at" gorm:"column:created_at;autoCreateTime"`
+	UpdatedAt   time.Time `json:"updated_at" gorm:"column:updated_at;autoUpdateTime"`
 }
 
 func (BookingService) TableName() string { return "booking_services" }
@@ -290,7 +294,7 @@ type Booking struct {
 	// CancelReason is set only on a cancel/decline transition — the seller's
 	// (or customer's) stated reason. Kept separate from Note (the customer's
 	// own note at booking time) so neither overwrites the other.
-	CancelReason            *string        `json:"cancel_reason" gorm:"column:cancel_reason"`
+	CancelReason *string `json:"cancel_reason" gorm:"column:cancel_reason"`
 	// Version is bumped on every status write. Updates carry the version they
 	// read, so a stale writer is rejected instead of overwriting a newer change.
 	Version int `json:"version" gorm:"column:version"`
@@ -305,19 +309,19 @@ type Booking struct {
 	LateMinutes         int        `json:"late_minutes" gorm:"column:late_minutes"`
 	RescheduleCount     int        `json:"reschedule_count" gorm:"column:reschedule_count"`
 	// Arrival handling (see migration 000070).
-	RunningLateMin   *int       `json:"running_late_min" gorm:"column:running_late_min"`
-	RunningLateAt    *time.Time `json:"running_late_at" gorm:"column:running_late_at"`
-	LateDecision     *string    `json:"late_decision" gorm:"column:late_decision"`
-	NoShowAt         *time.Time `json:"no_show_at" gorm:"column:no_show_at"`
-	ArrivalPromptAt  *time.Time `json:"-" gorm:"column:arrival_prompt_at"`
-	WaitUntil        *time.Time `json:"-" gorm:"column:wait_until"`
-	EndPromptAt      *time.Time `json:"-" gorm:"column:end_prompt_at"`
+	RunningLateMin  *int       `json:"running_late_min" gorm:"column:running_late_min"`
+	RunningLateAt   *time.Time `json:"running_late_at" gorm:"column:running_late_at"`
+	LateDecision    *string    `json:"late_decision" gorm:"column:late_decision"`
+	NoShowAt        *time.Time `json:"no_show_at" gorm:"column:no_show_at"`
+	ArrivalPromptAt *time.Time `json:"-" gorm:"column:arrival_prompt_at"`
+	WaitUntil       *time.Time `json:"-" gorm:"column:wait_until"`
+	EndPromptAt     *time.Time `json:"-" gorm:"column:end_prompt_at"`
 	// An owner-proposed new time waits here until the customer answers.
 	ProposedStartAt   *time.Time `json:"proposed_start_at" gorm:"column:proposed_start_at"`
 	ProposedEndAt     *time.Time `json:"proposed_end_at" gorm:"column:proposed_end_at"`
 	ProposalExpiresAt *time.Time `json:"proposal_expires_at" gorm:"column:proposal_expires_at"`
-	CreatedAt               time.Time      `json:"created_at" gorm:"column:created_at;autoCreateTime"`
-	UpdatedAt               time.Time      `json:"updated_at" gorm:"column:updated_at;autoUpdateTime"`
+	CreatedAt         time.Time  `json:"created_at" gorm:"column:created_at;autoCreateTime"`
+	UpdatedAt         time.Time  `json:"updated_at" gorm:"column:updated_at;autoUpdateTime"`
 }
 
 func (Booking) TableName() string { return "bookings" }
