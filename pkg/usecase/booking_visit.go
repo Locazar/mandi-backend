@@ -110,6 +110,12 @@ func (uc *bookingUseCase) StartWalkIn(ctx context.Context, in ucinterfaces.Start
 		ActualStart:          &now,
 		PriceDisplayCurrency: "INR",
 	}
+	if in.Queue {
+		// Waiting, not being served: checked in, no service start yet. The
+		// seller starts them later from the queue (CHECKED_IN → IN_SERVICE).
+		b.Status = domain.BookingCheckedIn
+		b.ActualStart = nil
+	}
 	if len(svcs) > 0 {
 		rid := ""
 		if resourceID != nil {

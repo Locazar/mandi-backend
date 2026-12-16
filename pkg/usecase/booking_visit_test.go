@@ -157,6 +157,29 @@ func TestStartWalkIn_HoldsNoSlotAndDefaultsName(t *testing.T) {
 	}
 }
 
+// Queue=true: the walk-in waits (checked in) instead of being served.
+func TestStartWalkIn_QueueAddsWaitingNotInService(t *testing.T) {
+	repo := newVisitFakeBookings()
+	uc := newVisitUC(repo, staff("bres_a", "shop_1", "Aman"))
+
+	b, err := uc.StartWalkIn(context.Background(), ucinterfaces.StartWalkInInput{ShopID: "shop_1", Name: "Ravi", Queue: true})
+	if err != nil {
+		t.Fatalf("StartWalkIn: %v", err)
+	}
+	if b.Status != domain.BookingCheckedIn {
+		t.Errorf("status = %s, want CHECKED_IN (waiting)", b.Status)
+	}
+	if b.ActualStart != nil {
+		t.Errorf("a queued walk-in has not started: actual_start = %v", b.ActualStart)
+	}
+	if b.CheckInAt == nil || b.StartAt != nil || b.EndAt != nil {
+		t.Errorf("queued walk-in: check-in set, no slot (check_in=%v start=%v end=%v)", b.CheckInAt, b.StartAt, b.EndAt)
+	}
+	if b.QueueDate == nil || b.Source != domain.BookingSourceWalkIn {
+		t.Errorf("queue date / source wrong: %v %s", b.QueueDate, b.Source)
+	}
+}
+
 func TestStartWalkIn_ProviderRules(t *testing.T) {
 	two := []domain.BookingResource{staff("bres_a", "shop_1", "Aman"), staff("bres_b", "shop_1", "Neha")}
 

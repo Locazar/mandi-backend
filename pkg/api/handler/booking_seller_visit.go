@@ -20,6 +20,8 @@ type startWalkInRequest struct {
 	ResourceID string   `json:"resource_id"`
 	Name       string   `json:"name"`
 	Phone      string   `json:"phone"`
+	// Queue true puts the walk-in in the waiting list instead of starting them.
+	Queue bool `json:"queue"`
 }
 
 // StartWalkIn creates a walk-in whose service starts immediately. It holds no
@@ -40,9 +42,14 @@ func (h *BookingSellerHandler) StartWalkIn(c *gin.Context) {
 		ResourceID: req.ResourceID,
 		Name:       req.Name,
 		Phone:      req.Phone,
+		Queue:      req.Queue,
 	})
 	if err != nil {
 		response.ErrorResponse(c, bookingErrStatus(err), "Failed to start walk-in", err, nil)
+		return
+	}
+	if req.Queue {
+		response.SuccessResponse(c, http.StatusCreated, "Walk-in added to the queue", b)
 		return
 	}
 	response.SuccessResponse(c, http.StatusCreated, "Walk-in started", b)

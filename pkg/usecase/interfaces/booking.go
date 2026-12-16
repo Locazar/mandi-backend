@@ -190,6 +190,9 @@ type StartWalkInInput struct {
 	ResourceID string   // optional; defaults to the only active provider
 	Name       string   // optional; defaults to "Walk-in"
 	Phone      string   // optional
+	// Queue adds the walk-in to today's waiting list (checked in, not started)
+	// instead of starting their service right away.
+	Queue bool
 }
 
 // SaveVisitInput is the optional bill + notes recorded after a service.
