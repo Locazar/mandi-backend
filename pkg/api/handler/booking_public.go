@@ -10,6 +10,7 @@ import (
 	"github.com/rohit221990/mandi-backend/pkg/api/handler/request"
 	"github.com/rohit221990/mandi-backend/pkg/api/handler/response"
 	"github.com/rohit221990/mandi-backend/pkg/domain"
+	"github.com/rohit221990/mandi-backend/pkg/service/cloud"
 	"github.com/rohit221990/mandi-backend/pkg/usecase"
 	"github.com/rohit221990/mandi-backend/pkg/usecase/interfaces"
 	"gorm.io/gorm"
@@ -27,6 +28,9 @@ type BookingPublicHandler struct {
 	// notifier stores a customer's website push token so booking updates
 	// (confirmed / declined) reach their browser.
 	notifier interfaces.NotificationUseCase
+	// cloudService turns a stored sub-category image key into a public URL
+	// (same resolver the seller app's service list uses). Optional.
+	cloudService cloud.CloudService
 }
 
 func NewBookingPublicHandler(
@@ -35,8 +39,9 @@ func NewBookingPublicHandler(
 	admin interfaces.BookingAdminUseCase,
 	icsSecret string,
 	notifier interfaces.NotificationUseCase,
+	cloudService cloud.CloudService,
 ) *BookingPublicHandler {
-	return &BookingPublicHandler{booking: booking, config: config, admin: admin, icsSecret: icsSecret, notifier: notifier}
+	return &BookingPublicHandler{booking: booking, config: config, admin: admin, icsSecret: icsSecret, notifier: notifier, cloudService: cloudService}
 }
 
 // bookingErrStatus maps usecase sentinel errors to HTTP status codes.
@@ -103,7 +108,30 @@ func (h *BookingPublicHandler) ListShopServices(c *gin.Context) {
 		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to list services", err, nil)
 		return
 	}
-	response.SuccessResponse(c, http.StatusOK, "Booking services", svcs)
+	// Each service also carries its sub-category's image so the shop page can
+	// show a photo even when the shop has no matching product. Best-effort: if
+	// the images can't be read the list is returned without them.
+	images := map[string]string{}
+	if subs, err := h.admin.ListBookableSubCategories(c.Request.Context(), shopID); err == nil {
+		for _, s := range subs {
+			url := s.ImageURL
+			if h.cloudService != nil {
+				url = cloud.ResolveURL(h.cloudService, url)
+			}
+			images[s.SubCategoryID] = url
+		}
+	}
+	out := make([]publicBookingService, 0, len(svcs))
+	for _, s := range svcs {
+		out = append(out, publicBookingService{BookingService: s, ImageURL: images[s.SubCategoryID]})
+	}
+	response.SuccessResponse(c, http.StatusOK, "Booking services", out)
+}
+
+// publicBookingService is a bookable service plus its image URL.
+type publicBookingService struct {
+	domain.BookingService
+	ImageURL string `json:"image_url"`
 }
 
 // bookableRef marks one active, bookable service for the customer home feed.
