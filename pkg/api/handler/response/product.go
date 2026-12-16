@@ -91,6 +91,10 @@ type ProductItems struct {
 	CategoryID          string                 `json:"category_id"`
 	DepartmentID        string                 `json:"department_id"`
 	SubCategoryID       string                 `json:"sub_category_id"`
+	// EnquiryMode is how a customer may enquire about this item: "negotiation"
+	// (ask for a price and negotiate) or "availability" (only ask whether it is
+	// available, e.g. Food & Dining). Decided per item from its taxonomy.
+	EnquiryMode         string                 `json:"enquiry_mode"`
 	CategoryName        string                 `json:"category_name"`
 	MainCategoryName    string                 `json:"main_category_name"`
 	SubCategoryImageURL string                 `json:"sub_category_image_url"`

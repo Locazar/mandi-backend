@@ -83,6 +83,7 @@ func NewServerHTTP(authHandler handlerInterface.AuthHandler, middleware mw.Middl
 	bookingPublicHandler *handler.BookingPublicHandler,
 	bookingSellerHandler *handler.BookingSellerHandler,
 	bookingPlatformAdminHandler *handler.BookingPlatformAdminHandler,
+	enquiryModeAdminHandler *handler.EnquiryModeAdminHandler,
 ) *ServerHTTP {
 
 	engine := gin.New()
@@ -174,6 +175,7 @@ func NewServerHTTP(authHandler handlerInterface.AuthHandler, middleware mw.Middl
 	// authenticated group since it's a separate gin.Group instance from the one
 	// AdminRoutes uses above.
 	routes.BookingPlatformAdminRoutes(engine.Group("/api/admin", middleware.AuthenticateAdmin()), adminHandler, bookingPlatformAdminHandler)
+	routes.EnquiryModeAdminRoutes(engine.Group("/api/admin", middleware.AuthenticateAdmin()), adminHandler, enquiryModeAdminHandler)
 
 	// Public shop-product enquiry — no auth (website visitors submit from shop profile pages)
 	engine.POST("/api/public/shop-product-enquiries", shopProductEnquiryHandler.Submit)

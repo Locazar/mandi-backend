@@ -91,7 +91,7 @@ func (s stubCloud) PublicURL(objectKey string) string {
 	}
 	return s.base + "/" + strings.TrimLeft(objectKey, "/")
 }
-func (s stubCloud) PresignedURL(ctx context.Context, objectKey string, ttl time.Duration) (string, error) {
+func (s stubCloud) PresignedURL(ctx context.Context, objectKey string, ttl time.Duration, _ ...string) (string, error) {
 	return "", nil
 }
 func (s stubCloud) DeleteObject(ctx context.Context, objectKey string) error { return nil }

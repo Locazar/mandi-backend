@@ -34,4 +34,12 @@ type PublicProduct struct {
 	City        string `json:"city"`
 	State       string `json:"state"`
 	InStock     bool   `json:"in_stock"`
+	// EnquiryMode is "negotiation" or "availability" (e.g. Food & Dining), so a
+	// signed-out visitor sees the right button. Decided per item.
+	EnquiryMode string `json:"enquiry_mode"`
+
+	// Taxonomy ids, used only to decide EnquiryMode; never sent to the client.
+	DepartmentID  string `json:"-"`
+	CategoryID    string `json:"-"`
+	SubCategoryID string `json:"-"`
 }

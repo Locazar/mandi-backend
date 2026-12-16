@@ -267,6 +267,8 @@ func InitializeApi(cfg config.Config) (*http.ServerHTTP, error) {
 		// booking & appointment system
 		handler.NewBookingPublicHandler,
 		handler.NewBookingSellerHandler,
+		handler.NewBookingPlatformAdminHandler,
+		handler.NewEnquiryModeAdminHandler,
 
 		http.NewServerHTTP,
 	)

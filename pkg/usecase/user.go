@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/rohit221990/mandi-backend/pkg/service/enquirymode"
 	"log"
 	"mime/multipart"
 	"time"
@@ -26,6 +27,8 @@ type userUserCase struct {
 	cartRepo      interfaces.CartRepository
 	productRepo   interfaces.ProductRepository
 	imageUploader cloud.CloudService
+	// enquiry decides, per item, negotiation vs availability-only enquiries.
+	enquiry *enquirymode.Resolver
 }
 
 // UploadProfileImage implements interfaces.UserUseCase.
@@ -37,12 +40,13 @@ type S3ImageUploader struct {
 }
 
 func NewUserUseCase(userRepo interfaces.UserRepository, cartRepo interfaces.CartRepository,
-	productRepo interfaces.ProductRepository, imageUploader cloud.CloudService) service.UserUseCase {
+	productRepo interfaces.ProductRepository, imageUploader cloud.CloudService, db *gorm.DB) service.UserUseCase {
 	return &userUserCase{
 		userRepo:      userRepo,
 		cartRepo:      cartRepo,
 		productRepo:   productRepo,
 		imageUploader: imageUploader,
+		enquiry:       newEnquiryResolver(db),
 	}
 }
 
@@ -303,7 +307,11 @@ func (c *userUserCase) PublicListShops(ctx context.Context, city, category strin
 
 // PublicListProducts proxies the read-only public product listing (no auth path).
 func (c *userUserCase) PublicListProducts(ctx context.Context, city, category, shopID string, limit, offset int) ([]response.PublicProduct, error) {
-	return c.userRepo.PublicListProducts(ctx, city, category, shopID, limit, offset)
+	products, err := c.userRepo.PublicListProducts(ctx, city, category, shopID, limit, offset)
+	if err != nil {
+		return products, err
+	}
+	return withPublicEnquiryMode(ctx, c.enquiry, products), nil
 }
 
 func (c *userUserCase) SearchShopList(ctx context.Context, reqData request.SearchShopListRequest) (shops []response.Shop, err error) {
@@ -319,19 +327,35 @@ func (c *userUserCase) SearchShopList(ctx context.Context, reqData request.Searc
 }
 
 func (c *userUserCase) GetProductItemsByDepartment(ctx context.Context, documentID string) ([]response.ProductItems, error) {
-	return c.productRepo.GetProductItemsByDepartment(ctx, documentID)
+	items, err := c.productRepo.GetProductItemsByDepartment(ctx, documentID)
+	if err != nil {
+		return items, err
+	}
+	return withEnquiryMode(ctx, c.enquiry, items), nil
 }
 
 func (c *userUserCase) GetProductItemsByCategory(ctx context.Context, categoryID string) ([]response.ProductItems, error) {
-	return c.productRepo.GetProductItemsByCategory(ctx, categoryID)
+	items, err := c.productRepo.GetProductItemsByCategory(ctx, categoryID)
+	if err != nil {
+		return items, err
+	}
+	return withEnquiryMode(ctx, c.enquiry, items), nil
 }
 
 func (c *userUserCase) GetProductItemsBySubCategory(ctx context.Context, subCategoryID string) ([]response.ProductItems, error) {
-	return c.productRepo.GetProductItemsBySubCategory(ctx, subCategoryID)
+	items, err := c.productRepo.GetProductItemsBySubCategory(ctx, subCategoryID)
+	if err != nil {
+		return items, err
+	}
+	return withEnquiryMode(ctx, c.enquiry, items), nil
 }
 
 func (c *userUserCase) GetProductItemsByShop(ctx context.Context, adminID string) ([]response.ProductItems, error) {
-	return c.productRepo.GetProductItemsByShop(ctx, adminID)
+	items, err := c.productRepo.GetProductItemsByShop(ctx, adminID)
+	if err != nil {
+		return items, err
+	}
+	return withEnquiryMode(ctx, c.enquiry, items), nil
 }
 
 func (c *userUserCase) GetShopByID(ctx context.Context, shopID string, withProducts bool) (response.Shop, error) {
@@ -353,7 +377,7 @@ func (c *userUserCase) GetShopByID(ctx context.Context, shopID string, withProdu
 	if withProducts {
 		pagination := &request.Pagination{Limit: 50, Offset: 0}
 		if items, err := c.productRepo.FindAllProductItems(ctx, "", "", nil, nil, nil, "true", "created_at", pagination, shopID, true); err == nil {
-			shop.Products = items
+			shop.Products = withEnquiryMode(ctx, c.enquiry, items)
 		}
 	}
 

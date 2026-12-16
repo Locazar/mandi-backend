@@ -71,7 +71,7 @@ func InitializeApi(cfg config.Config) (*http.ServerHTTP, error) {
 		return nil, err
 	}
 	productRepository := repository.NewProductRepository(gormDB, elasticService)
-	userUseCase := usecase.NewUserUseCase(userRepository, cartRepository, productRepository, cloudService)
+	userUseCase := usecase.NewUserUseCase(userRepository, cartRepository, productRepository, cloudService, gormDB)
 	userHandler := handler.NewUserHandler(userUseCase, cloudService)
 	cartUseCase := usecase.NewCartUseCase(cartRepository, productRepository)
 	cartHandler := handler.NewCartHandler(cartUseCase)
@@ -207,7 +207,8 @@ func InitializeApi(cfg config.Config) (*http.ServerHTTP, error) {
 	bookingPublicHandler := handler.NewBookingPublicHandler(bookingUseCase, bookingConfigUseCase, bookingAdminUseCase, cfg.AdminAuthKey, notificationUseCase)
 	bookingSellerHandler := handler.NewBookingSellerHandler(bookingAdminUseCase, bookingConfigUseCase, bookingUseCase, cfg.AdminAuthKey, cloudService)
 	bookingPlatformAdminHandler := handler.NewBookingPlatformAdminHandler(bookingConfigUseCase)
-	serverHTTP := http.NewServerHTTP(authHandler, middlewareMiddleware, adminHandler, userHandler, cartHandler, paymentHandler, productHandler, orderHandler, couponHandler, offerHandler, stockHandler, brandHandler, notificationHandler, promotionHandler, fcmTokenHandler, searchHandler, alertHandler, uiHandler, alertTemplateHandler, bannerUserHandler, subscriptionPaymentHandler, subscriptionHandler, sellerGuideHandler, jobHandler, jobCategoryHandler, platformUserHandler, handlerHandler, aiHandler, invoiceHandler, shopUpdateHandler, languageHandler, qrCodeHandler, onboardingNudgeHandler, customerNudgeHandler, rewardHandler, verificationNotificationHandler, appUpdateConfigHandler, districtNudgeHandler, subscriptionExpiryNudgeHandler, subscriptionExpiredNudgeHandler, dealHandler, notifyCustomerRequestHandler, shopProductEnquiryHandler, waRelayHandler, leadRequestHandler, shopActionLogHandler, customerWAHandler, callRequestHandler, posterNudgeAdminHandler, bookingPublicHandler, bookingSellerHandler, bookingPlatformAdminHandler)
+	enquiryModeAdminHandler := handler.NewEnquiryModeAdminHandler(gormDB)
+	serverHTTP := http.NewServerHTTP(authHandler, middlewareMiddleware, adminHandler, userHandler, cartHandler, paymentHandler, productHandler, orderHandler, couponHandler, offerHandler, stockHandler, brandHandler, notificationHandler, promotionHandler, fcmTokenHandler, searchHandler, alertHandler, uiHandler, alertTemplateHandler, bannerUserHandler, subscriptionPaymentHandler, subscriptionHandler, sellerGuideHandler, jobHandler, jobCategoryHandler, platformUserHandler, handlerHandler, aiHandler, invoiceHandler, shopUpdateHandler, languageHandler, qrCodeHandler, onboardingNudgeHandler, customerNudgeHandler, rewardHandler, verificationNotificationHandler, appUpdateConfigHandler, districtNudgeHandler, subscriptionExpiryNudgeHandler, subscriptionExpiredNudgeHandler, dealHandler, notifyCustomerRequestHandler, shopProductEnquiryHandler, waRelayHandler, leadRequestHandler, shopActionLogHandler, customerWAHandler, callRequestHandler, posterNudgeAdminHandler, bookingPublicHandler, bookingSellerHandler, bookingPlatformAdminHandler, enquiryModeAdminHandler)
 	return serverHTTP, nil
 }
 

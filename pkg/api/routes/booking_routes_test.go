@@ -104,3 +104,35 @@ type stubAdminHandler struct {
 func (stubAdminHandler) RequirePermission(key domain.PermissionKey) gin.HandlerFunc {
 	return func(c *gin.Context) {}
 }
+
+// The enquiry-mode admin routes register without a gin path conflict next to
+// the real neighbouring /api/admin registrations, and are in the route tree.
+func TestEnquiryModeAdminRoutes_NoGinConflict(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("enquiry-mode route registration panicked: %v", r)
+		}
+	}()
+
+	engine := gin.New()
+	dummy := func(c *gin.Context) {}
+	admin := engine.Group("/api/admin")
+	admin.Group("/departments").GET("/:department_id", dummy)
+	admin.Group("/platform-users").GET("/", dummy)
+	admin.GET("/dashboard/stats", dummy)
+	BookingPlatformAdminRoutes(admin, stubAdminHandler{}, handler.NewBookingPlatformAdminHandler(nil))
+	EnquiryModeAdminRoutes(admin, stubAdminHandler{}, handler.NewEnquiryModeAdminHandler(nil))
+
+	want := map[string]bool{"GET /api/admin/enquiry-modes": false, "PUT /api/admin/enquiry-modes": false}
+	for _, r := range engine.Routes() {
+		if _, ok := want[r.Method+" "+r.Path]; ok {
+			want[r.Method+" "+r.Path] = true
+		}
+	}
+	for route, found := range want {
+		if !found {
+			t.Errorf("route not registered: %s", route)
+		}
+	}
+}

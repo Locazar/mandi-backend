@@ -361,6 +361,11 @@ func resolveEnquiryRecipients(docFields map[string]interface{}) (notifyUser, not
 	acceptedBy := strings.ToLower(strings.TrimSpace(firstNonEmptyString(docFields, "acceptedBy", "accepted_by")))
 	rejectedBy := strings.ToLower(strings.TrimSpace(firstNonEmptyString(docFields, "rejectedBy", "rejected_by")))
 
+	// Availability-only enquiries (Food & Dining) have their own statuses.
+	if u, sl, ok := availabilityRecipients(status); ok {
+		return u, sl
+	}
+
 	switch status {
 	// ── Seller must act ───────────────────────────────────────────────────────
 	case "pending_seller_price", "pending_seller_final", "seller_final_update":

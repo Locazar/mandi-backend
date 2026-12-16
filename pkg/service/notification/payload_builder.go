@@ -153,6 +153,11 @@ func (pb *PayloadBuilder) buildStatusNotification(change domain.FieldChange, fie
 
 	title = "Enquiry Updated"
 
+	// Availability-only enquiries (Food & Dining) have their own statuses.
+	if t, b, ok := availabilityMessage(newStatus, firstNonEmptyField(fields, "productName", "product_name", "itemName", "item_name")); ok {
+		return t, b
+	}
+
 	switch newStatus {
 	case "pending_seller_price":
 		title = "Price Request Pending"

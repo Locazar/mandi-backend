@@ -19,6 +19,7 @@ import (
 	"github.com/rohit221990/mandi-backend/pkg/di"
 	applogger "github.com/rohit221990/mandi-backend/pkg/logger"
 	"github.com/rohit221990/mandi-backend/pkg/repository"
+	notificationSvc "github.com/rohit221990/mandi-backend/pkg/service/notification"
 	"github.com/rohit221990/mandi-backend/pkg/service/presence"
 	"github.com/rohit221990/mandi-backend/pkg/usecase"
 	usecaseinterfaces "github.com/rohit221990/mandi-backend/pkg/usecase/interfaces"
@@ -118,6 +119,13 @@ func main() {
 		cancelNudgeTicker()
 	} else {
 		go runOnboardingNudgeTicker(nudgeCtx, nudgeUC)
+	}
+
+	// A shop that doesn't answer an availability-only enquiry (Food & Dining)
+	// in time: the enquiry is closed and the customer is told. Off unless
+	// ENQUIRY_AVAILABILITY_TIMEOUT_MIN is set above 0.
+	if cfg.EnquiryAvailabilityTimeoutMin > 0 {
+		go runAvailabilityTimeoutTicker(nudgeCtx, time.Duration(cfg.EnquiryAvailabilityTimeoutMin)*time.Minute)
 	}
 
 	// Booking requests nobody answered in time, and offered times nobody
@@ -235,6 +243,42 @@ func runOnboardingNudgeTicker(ctx context.Context, uc usecaseinterfaces.Onboardi
 		select {
 		case <-ctx.Done():
 			log.Println("onboarding-nudge ticker: stopped")
+			return
+		case <-ticker.C:
+			sweep()
+		}
+	}
+}
+
+// runAvailabilityTimeoutTicker times out unanswered availability enquiries
+// every minute until ctx is cancelled. A panic or error in one tick is logged
+// and the ticker carries on.
+func runAvailabilityTimeoutTicker(ctx context.Context, timeout time.Duration) {
+	sweep := func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("WARN [availability timeout ticker]: sweep panicked: %v", r)
+			}
+		}()
+		fs, err := notificationSvc.SharedFirestoreClient(ctx)
+		if err != nil {
+			log.Printf("WARN [availability timeout ticker]: firestore client: %v", err)
+			return
+		}
+		n, err := notificationSvc.SweepAvailabilityTimeouts(ctx, fs, timeout, time.Now())
+		if err != nil {
+			log.Printf("WARN [availability timeout ticker]: sweep failed: %v", err)
+		}
+		if n > 0 {
+			log.Printf("[availability timeout ticker]: timed out %d enquiries", n)
+		}
+	}
+	sweep()
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
 			return
 		case <-ticker.C:
 			sweep()

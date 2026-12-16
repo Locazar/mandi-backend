@@ -137,6 +137,11 @@ func enquiryRecipientResolver(docData map[string]interface{}) (notifyUser bool, 
 	acceptedBy := strings.ToLower(strings.TrimSpace(enquiryDocString(docData, "acceptedBy", "accepted_by")))
 	rejectedBy := strings.ToLower(strings.TrimSpace(enquiryDocString(docData, "rejectedBy", "rejected_by")))
 
+	// Availability-only enquiries (Food & Dining) have their own statuses.
+	if u, sl, ok := availabilityRecipients(status); ok {
+		return u, sl
+	}
+
 	switch status {
 	// ── Seller must act ───────────────────────────────────────────────────────
 	case "pending_seller_price", "pending_seller_final", "seller_final_update":
@@ -394,6 +399,10 @@ func enquiryMessageBuilder(doc map[string]interface{}, changes []WatchFieldChang
 		acceptedPrice := formatPrice(doc["acceptedPrice"])
 		acceptedBy := enquiryDocString(doc, "acceptedBy", "accepted_by")
 		rejectedBy := enquiryDocString(doc, "rejectedBy", "rejected_by")
+
+		if t, b, ok := availabilityMessage(status, enquiryDocString(doc, "productName", "product_name")); ok {
+			return t, b
+		}
 
 		switch status {
 		case "pending_seller_price":

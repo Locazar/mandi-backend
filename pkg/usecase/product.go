@@ -18,6 +18,7 @@ import (
 	"github.com/rohit221990/mandi-backend/pkg/repository/interfaces"
 	aiclient "github.com/rohit221990/mandi-backend/pkg/service/ai"
 	"github.com/rohit221990/mandi-backend/pkg/service/cloud"
+	"github.com/rohit221990/mandi-backend/pkg/service/enquirymode"
 	notificationSvc "github.com/rohit221990/mandi-backend/pkg/service/notification"
 	service "github.com/rohit221990/mandi-backend/pkg/usecase/interfaces"
 	"github.com/rohit221990/mandi-backend/pkg/utils"
@@ -32,6 +33,9 @@ type productUseCase struct {
 	// followers after a product is saved (at most once per shop per day). It is
 	// self-contained and never affects the product-add flow.
 	followerNotifier *notificationSvc.FollowerNotifier
+	// enquiry decides, per item, whether customers negotiate a price or only
+	// ask availability. Nil means "negotiation" everywhere.
+	enquiry *enquirymode.Resolver
 }
 
 type OfferUseCase struct {
@@ -157,6 +161,7 @@ func NewProductUseCase(productRepo interfaces.ProductRepository, adminRepo inter
 		adminRepo:    adminRepo,
 		cloudService: cloudService,
 		DB:           &GormDBAdapter{db: db},
+		enquiry:      newEnquiryResolver(db),
 		followerNotifier: notificationSvc.NewFollowerNotifier(
 			db, notificationSvc.NewFCMPushService(), cloudService,
 		),
@@ -417,7 +422,7 @@ func (c *productUseCase) FindAllProductItems(ctx context.Context, adminId string
 		return productItems, err
 	}
 
-	return productItems, nil
+	return withEnquiryMode(ctx, c.enquiry, productItems), nil
 }
 
 func (c *productUseCase) FindLowViewProductItems(ctx context.Context, adminId string, keyword string, categoryID, brandID, locationID *string, sortby string, pagination *request.Pagination, filterByShopID *string) ([]response.ProductItems, error) {
@@ -492,7 +497,7 @@ func (c *productUseCase) SearchProducts(ctx context.Context, keyword string, cat
 		return nil, utils.PrependMessageToError(err, "failed to search products")
 	}
 
-	return resProducts, nil
+	return withEnquiryMode(ctx, c.enquiry, resProducts), nil
 }
 
 func (s *productUseCase) GetProductNameSuggestions(ctx context.Context, prefix string) ([]string, error) {
@@ -1142,7 +1147,7 @@ func (s *productUseCase) GetNearbyProductsByPincode(ctx context.Context, pincode
 		return nil, fmt.Errorf("error iterating rows: %w", err)
 	}
 
-	return products, nil
+	return withEnquiryMode(ctx, s.enquiry, products), nil
 }
 
 // services/product_service.go
@@ -1272,7 +1277,7 @@ func (c *productUseCase) GetProductsByRadius(ctx context.Context, latitude float
 	}
 	if count == 0 {
 	}
-	return products, nil
+	return withEnquiryMode(ctx, c.enquiry, products), nil
 }
 
 func (c *productUseCase) SaveDepartment(ctx context.Context, department request.Department) error {
@@ -1573,6 +1578,7 @@ func (c *productUseCase) GetProductItemByID(ctx context.Context, productItemID s
 	if err != nil {
 		return response.ProductItems{}, utils.PrependMessageToError(err, "failed to get product item by id")
 	}
+	productItem.EnquiryMode = c.enquiry.ModeFor(ctx, productItem.DepartmentID, productItem.CategoryID, productItem.SubCategoryID)
 	return productItem, nil
 }
 
@@ -1605,7 +1611,7 @@ func (s *productUseCase) GetProductItemsByOfferID(ctx context.Context, offerID s
 	if err != nil {
 		return nil, utils.PrependMessageToError(err, "failed to get product items by offer id")
 	}
-	return products, nil
+	return withEnquiryMode(ctx, s.enquiry, products), nil
 }
 
 // services/product_service.go

@@ -423,7 +423,10 @@ func (c *userDatabase) PublicListProducts(ctx context.Context, city, category, s
 		COALESCE(pi.description, '') AS description,
 		COALESCE(pi.product_item_images[1], '') AS image_url,
 		sd.id AS shop_id, sd.shop_name, sd.city, sd.state,
-		pi.stock AS in_stock
+		pi.stock AS in_stock,
+		COALESCE(pi.department_id, '') AS department_id,
+		COALESCE(pi.category_id, '') AS category_id,
+		COALESCE(pi.sub_category_id, '') AS sub_category_id
 	FROM product_items pi
 	JOIN shop_details sd ON sd.id = pi.shop_id
 	LEFT JOIN categories cat ON cat.id = pi.category_id

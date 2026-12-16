@@ -130,6 +130,11 @@ type Config struct {
 	// auto-rejects it. 0 disables the sweep entirely — ships dark by default.
 	EnquiryAutoRejectHours int `mapstructure:"ENQUIRY_AUTO_REJECT_HOURS"`
 
+	// EnquiryAvailabilityTimeoutMin is how many minutes a shop has to answer an
+	// availability-only enquiry (Food & Dining) before the customer is told it
+	// did not reply. 0 disables it — ships dark by default.
+	EnquiryAvailabilityTimeoutMin int `mapstructure:"ENQUIRY_AVAILABILITY_TIMEOUT_MIN"`
+
 	// PII encryption keyring. PIIEncryptionKeys is a comma-separated list of
 	// "<id>:<base64-32-byte-key>" entries; PIIEncryptionActiveKey names the key
 	// used for new writes. Older keys remain present to decrypt existing data.
