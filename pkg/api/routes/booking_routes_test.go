@@ -57,7 +57,10 @@ func TestBookingRoutes_NoGinConflict(t *testing.T) {
 		"POST /api/booking/public/b/:code/reschedule":       false,
 		"POST /api/booking/public/b/:code/proposal/accept":  false,
 		"POST /api/booking/public/b/:code/proposal/decline": false,
+		"GET /api/booking/shops/:shop_id/staff":             false,
 		"GET /api/seller/booking/access":                    false,
+		"GET /api/seller/booking/types":                     false,
+		"PUT /api/seller/booking/default-type":              false,
 	}
 	for _, r := range engine.Routes() {
 		if _, ok := want[r.Method+" "+r.Path]; ok {
@@ -98,6 +101,8 @@ func TestBookingPlatformAdminRoutes_NoGinConflict(t *testing.T) {
 		"GET /api/admin/booking/shops":                 false,
 		"PUT /api/admin/booking/shops/:shop_id/access": false,
 		"GET /api/admin/booking/cancel-reasons":        false,
+		"GET /api/admin/booking/types":                 false,
+		"PUT /api/admin/booking/shops/:shop_id/types":  false,
 	}
 	for _, r := range engine.Routes() {
 		if _, ok := want[r.Method+" "+r.Path]; ok {

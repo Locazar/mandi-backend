@@ -263,6 +263,9 @@ type EnableServiceInput struct {
 	// leaves an existing service's value untouched (older seller apps don't
 	// send it); 0 clears it back to the default.
 	SlotStepMin *int
+	// AppointmentType assigns the service to one of the shop's appointment
+	// types. Nil leaves an existing service's type untouched.
+	AppointmentType *string
 }
 
 // BookableSubCategory is one of a shop's sub-categories with its current

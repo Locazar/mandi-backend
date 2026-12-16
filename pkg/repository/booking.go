@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"math/rand"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -41,6 +42,7 @@ func (r *bookingServiceRepository) UpdateService(ctx context.Context, s *domain.
 		"active":                     s.Active,
 		"sort_order":                 s.SortOrder,
 		"slot_step_min":              s.SlotStepMin,
+		"appointment_type":           s.AppointmentType,
 	}).Error
 }
 
@@ -275,6 +277,10 @@ func NewBookingRepository(db *gorm.DB) repointerfaces.BookingRepository {
 }
 
 // pgCode returns the SQLSTATE of a Postgres error, or "" if err is not one.
+// createRetries is how many times a booking insert is attempted when Postgres
+// aborts it as a deadlock victim.
+const createRetries = 8
+
 func pgCode(err error) string {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
@@ -287,7 +293,24 @@ func (r *bookingRepository) CreateBooking(ctx context.Context, b *domain.Booking
 	if b.ID == "" {
 		b.ID = domain.NewID(domain.PrefixBooking)
 	}
-	err := r.db.WithContext(ctx).Create(b).Error
+	// Many customers racing for the same staff member's time can make Postgres
+	// pick one of the inserts as a deadlock victim (40P01), or abort one for a
+	// serialization conflict (40001). Nothing was written, so the insert is
+	// simply tried again; by then the winner's row is there and the retry gets a
+	// clean "overlap" (slot taken) or succeeds. Without this those customers got
+	// a server error for a time that was still free.
+	var err error
+	for attempt := 0; attempt < createRetries; attempt++ {
+		err = r.insertBooking(ctx, b)
+		if code := pgCode(err); code != "40P01" && code != "40001" {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(attempt+1) * time.Duration(5+rand.Intn(20)) * time.Millisecond):
+		}
+	}
 	switch pgCode(err) {
 	case "23P01": // exclusion_violation → resource/time overlap
 		return repointerfaces.ErrBookingOverlap{Err: err}
@@ -295,6 +318,25 @@ func (r *bookingRepository) CreateBooking(ctx context.Context, b *domain.Booking
 		return repointerfaces.ErrBookingDuplicate{Err: err}
 	}
 	return err
+}
+
+// insertBooking writes the booking. For a booking on a staff member it first
+// takes a Postgres advisory lock named after that staff member (held only until
+// the insert commits), so customers racing for the same person's time queue up
+// one behind the other instead of fighting over the same index range, which is
+// what produced the deadlocks. Bookings for different staff members never wait
+// for each other. The exclusion constraint stays the real guard; the lock only
+// orders the attempts.
+func (r *bookingRepository) insertBooking(ctx context.Context, b *domain.Booking) error {
+	if b.ResourceID == nil || *b.ResourceID == "" {
+		return r.db.WithContext(ctx).Create(b).Error
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtext(?))`, "booking:"+*b.ResourceID).Error; err != nil {
+			return err
+		}
+		return tx.Create(b).Error
+	})
 }
 
 func (r *bookingRepository) GetBookingByID(ctx context.Context, id string) (*domain.Booking, error) {

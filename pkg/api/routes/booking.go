@@ -29,6 +29,7 @@ func BookingRoutes(
 	{
 		bk.GET("/shops/:shop_id/config", publicH.GetShopBookingConfig)
 		bk.GET("/shops/:shop_id/services", publicH.ListShopServices)
+		bk.GET("/shops/:shop_id/staff", publicH.ListShopStaff)
 		bk.GET("/shops/:shop_id/availability", publicH.GetAvailability)
 
 		// Batch: which services across these shops are bookable right now
@@ -68,6 +69,8 @@ func BookingRoutes(
 	seller := api.Group("/seller/booking", mw.AuthenticateAdmin())
 	{
 		seller.GET("/access", sellerH.GetAccess)
+		seller.GET("/types", sellerH.GetTypes)
+		seller.PUT("/default-type", sellerH.SetDefaultType)
 		seller.GET("/settings", sellerH.GetSettings)
 		seller.PUT("/settings", sellerH.PutSettings)
 
@@ -128,5 +131,8 @@ func BookingPlatformAdminRoutes(
 		// Which shops have appointment booking switched on.
 		grp.GET("/shops", h.ListShops)
 		grp.PUT("/shops/:shop_id/access", h.SetShopAccess)
+		// The appointment types (Salon, Restaurant, …) each shop gets.
+		grp.GET("/types", h.ListTypes)
+		grp.PUT("/shops/:shop_id/types", h.SetShopTypes)
 	}
 }

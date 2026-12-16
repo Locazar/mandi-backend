@@ -44,6 +44,9 @@ func (uc *bookingUseCase) save(ctx context.Context, b *domain.Booking, eventType
 	if errors.As(err, &stale) {
 		return ErrStaleBooking
 	}
+	if err == nil {
+		uc.avail.invalidate(b.ShopID)
+	}
 	return err
 }
 

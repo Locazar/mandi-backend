@@ -43,6 +43,9 @@ type bookingUseCase struct {
 	config   ucinterfaces.BookingConfigUseCase
 	notifier ucinterfaces.NotificationUseCase
 	clock    svcbooking.Clock
+	// avail lets a crowd asking for the same day share one computation. Nil
+	// (as in tests that build the use case directly) means no caching.
+	avail *availabilityCache
 }
 
 func NewBookingUseCase(
@@ -57,6 +60,7 @@ func NewBookingUseCase(
 		config:   config,
 		notifier: notifier,
 		clock:    svcbooking.RealClock{},
+		avail:    newAvailabilityCache(),
 	}
 }
 
@@ -91,7 +95,18 @@ func (uc *bookingUseCase) plannedDuration(ctx context.Context, cfg svcbooking.Re
 	return time.Duration(total) * time.Minute
 }
 
+// AvailableSlots is what customers see. It may serve a few-seconds-old answer
+// shared with other visitors asking the same thing (see availabilityCache);
+// booking itself never relies on it.
 func (uc *bookingUseCase) AvailableSlots(ctx context.Context, shopID string, serviceIDs []string, resourceID string, date time.Time) ([]ucinterfaces.AvailabilitySlot, error) {
+	return uc.avail.get(ctx, shopID, availKey(shopID, serviceIDs, resourceID, date),
+		func(c context.Context) ([]ucinterfaces.AvailabilitySlot, error) {
+			return uc.availableSlots(c, shopID, serviceIDs, resourceID, date)
+		})
+}
+
+// availableSlots computes a day's slots from the current state of the shop.
+func (uc *bookingUseCase) availableSlots(ctx context.Context, shopID string, serviceIDs []string, resourceID string, date time.Time) ([]ucinterfaces.AvailabilitySlot, error) {
 	svcScope := ""
 	if len(serviceIDs) == 1 {
 		svcScope = serviceIDs[0]
@@ -409,6 +424,14 @@ func (uc *bookingUseCase) CreateBooking(ctx context.Context, in ucinterfaces.Cre
 	// per-day limit, overlapping bookings and the no-show history.
 	needsApproval, approvalNote, err := uc.checkCustomer(ctx, cfg, in, svcs, now)
 	if err != nil {
+		// A double tap or retry races its twin: the twin's booking now makes
+		// this one look like an overlap or a second booking. That customer
+		// asked once, so they get the booking that was made, not an error.
+		if key != "" {
+			if existing, gerr := uc.bookings.GetBookingByIdempotencyKey(ctx, in.ShopID, key); gerr == nil {
+				return existing, nil
+			}
+		}
 		return nil, err
 	}
 
@@ -700,6 +723,7 @@ func (uc *bookingUseCase) CreateToken(ctx context.Context, shopID, serviceID, cu
 		}
 		err = uc.bookings.CreateBooking(ctx, b)
 		if err == nil {
+			uc.avail.invalidate(b.ShopID)
 			_ = uc.appendCreatedEvent(ctx, b, source)
 			if !sellerInitiated(source) {
 				uc.notifyNewBooking(b)
@@ -833,6 +857,7 @@ func (uc *bookingUseCase) Transition(ctx context.Context, bookingID, requireShop
 		}
 		return nil, err
 	}
+	uc.avail.invalidate(b.ShopID) // a status change can free or take a slot
 	if strikeRemoved {
 		raw, _ := json.Marshal(map[string]any{"kind": "no_show", "now": to})
 		_ = uc.bookings.AppendEvent(ctx, &domain.BookingEvent{BookingID: b.ID, Type: "STRIKE_REMOVED", Actor: actor, Payload: raw})
@@ -958,6 +983,7 @@ func (uc *bookingUseCase) createBookingFreshCode(ctx context.Context, b *domain.
 	for attempt := 0; attempt < 3; attempt++ {
 		err := uc.bookings.CreateBooking(ctx, b)
 		if err == nil {
+			uc.avail.invalidate(b.ShopID)
 			return nil
 		}
 		var dup repointerfaces.ErrBookingDuplicate

@@ -200,7 +200,9 @@ func (uc *bookingUseCase) alternativesAfter(ctx context.Context, shopID string, 
 	if n <= 0 {
 		return nil
 	}
-	slots, err := uc.AvailableSlots(ctx, shopID, serviceIDs, resourceID, start)
+	// Always fresh: this runs right after a conflict, when the cached list is
+	// exactly what is out of date.
+	slots, err := uc.availableSlots(ctx, shopID, serviceIDs, resourceID, start)
 	if err != nil || len(slots) == 0 {
 		return nil
 	}

@@ -190,9 +190,12 @@ type BookingService struct {
 	// SlotStepMin is the gap between this service's bookable start times, set
 	// by the seller when adding the service. 0 means "not set": the default
 	// slot.stepMin applies.
-	SlotStepMin int       `json:"slot_step_min" gorm:"column:slot_step_min"`
-	CreatedAt   time.Time `json:"created_at" gorm:"column:created_at;autoCreateTime"`
-	UpdatedAt   time.Time `json:"updated_at" gorm:"column:updated_at;autoUpdateTime"`
+	SlotStepMin int `json:"slot_step_min" gorm:"column:slot_step_min"`
+	// AppointmentType is the kind of appointment (Salon, Restaurant, …) this
+	// service belongs to, one of the shop's types. Empty = not assigned.
+	AppointmentType string    `json:"appointment_type" gorm:"column:appointment_type"`
+	CreatedAt       time.Time `json:"created_at" gorm:"column:created_at;autoCreateTime"`
+	UpdatedAt       time.Time `json:"updated_at" gorm:"column:updated_at;autoUpdateTime"`
 }
 
 func (BookingService) TableName() string { return "booking_services" }

@@ -198,6 +198,7 @@ func (uc *bookingUseCase) AssignResource(ctx context.Context, shopID, bookingID,
 		}
 		return nil, err
 	}
+	uc.avail.invalidate(b.ShopID)
 	rid := resourceID
 	b.ResourceID = &rid
 	b.AnyResource = false
@@ -488,6 +489,7 @@ func (uc *bookingUseCase) CreateBlock(ctx context.Context, shopID string, in uci
 	if err := uc.bookings.CreateBlock(ctx, b); err != nil {
 		return nil, err
 	}
+	uc.avail.invalidate(shopID)
 	return b, nil
 }
 
@@ -499,6 +501,7 @@ func (uc *bookingUseCase) DeleteBlock(ctx context.Context, shopID, blockID strin
 	if !ok {
 		return gorm.ErrRecordNotFound
 	}
+	uc.avail.invalidate(shopID)
 	return nil
 }
 

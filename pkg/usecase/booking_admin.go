@@ -101,6 +101,9 @@ func (uc *bookingAdminUseCase) EnableService(ctx context.Context, in ucinterface
 		if in.SlotStepMin != nil {
 			existing.SlotStepMin = *in.SlotStepMin
 		}
+		if in.AppointmentType != nil {
+			existing.AppointmentType = *in.AppointmentType
+		}
 		if err := uc.services.UpdateService(ctx, existing); err != nil {
 			return nil, err
 		}
@@ -120,6 +123,9 @@ func (uc *bookingAdminUseCase) EnableService(ctx context.Context, in ucinterface
 	}
 	if in.SlotStepMin != nil {
 		svc.SlotStepMin = *in.SlotStepMin
+	}
+	if in.AppointmentType != nil {
+		svc.AppointmentType = *in.AppointmentType
 	}
 	if err := uc.services.CreateService(ctx, svc); err != nil {
 		return nil, err

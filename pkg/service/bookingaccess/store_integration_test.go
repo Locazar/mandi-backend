@@ -40,6 +40,14 @@ func testDB(t *testing.T) *gorm.DB {
 	if err := db.Exec(string(up)).Error; err != nil {
 		t.Fatal(err)
 	}
+	db.Exec(`DROP TABLE IF EXISTS booking_shop_types, booking_appointment_types CASCADE`)
+	up2, err := os.ReadFile("../../db/migrations/000074_booking_appointment_types.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(string(up2)).Error; err != nil {
+		t.Fatal(err)
+	}
 	return db
 }
 
@@ -101,5 +109,76 @@ func TestIntegration_BookingAccess(t *testing.T) {
 	}
 	if ok, _ := s.ShopExists(ctx, "nope"); ok {
 		t.Error("shop must not exist")
+	}
+}
+
+func TestIntegration_AppointmentTypes(t *testing.T) {
+	db := testDB(t)
+	s := New(db)
+	ctx := context.Background()
+
+	cat, err := s.AllTypes(ctx)
+	if err != nil || len(cat) != 4 || cat[0].Key != "SALON" || cat[3].Key != "OTHERS" {
+		t.Fatalf("catalogue = %+v err %v", cat, err)
+	}
+	// The migration gave the existing booking shop one kind (no picker for it).
+	types, def, _ := s.ShopTypes(ctx, "old")
+	if len(types) != 1 || types[0].Key != "OTHERS" || def != "" {
+		t.Errorf("existing shop types = %+v default %q", types, def)
+	}
+	if types, _, _ := s.ShopTypes(ctx, "new"); len(types) != 0 {
+		t.Errorf("new shop has no types yet: %+v", types)
+	}
+
+	// The admin gives a shop several kinds, in catalogue order.
+	if err := s.SetShopTypes(ctx, "new", []string{"restaurant", "SALON", "salon"}, "admin1"); err != nil {
+		t.Fatal(err)
+	}
+	types, _, _ = s.ShopTypes(ctx, "new")
+	if len(types) != 2 || types[0].Key != "SALON" || types[1].Key != "RESTAURANT" {
+		t.Errorf("types = %+v", types)
+	}
+	if err := s.SetShopTypes(ctx, "new", []string{"NOPE"}, "admin1"); err != ErrInvalidType {
+		t.Errorf("unknown type must be refused, got %v", err)
+	}
+
+	// The seller's default: can be set, changed and cleared; only among their kinds.
+	if err := s.SetDefaultType(ctx, "new", "salon"); err != nil {
+		t.Fatal(err)
+	}
+	if _, def, _ := s.ShopTypes(ctx, "new"); def != "SALON" {
+		t.Errorf("default = %q", def)
+	}
+	if err := s.SetDefaultType(ctx, "new", "RESTAURANT"); err != nil {
+		t.Fatal(err)
+	}
+	if _, def, _ := s.ShopTypes(ctx, "new"); def != "RESTAURANT" {
+		t.Errorf("changed default = %q", def)
+	}
+	if err := s.SetDefaultType(ctx, "new", "OTHERS"); err != ErrInvalidType {
+		t.Errorf("a type the shop doesn't have can't be the default, got %v", err)
+	}
+	if _, def, _ := s.ShopTypes(ctx, "new"); def != "RESTAURANT" {
+		t.Errorf("a refused change must leave the default alone, got %q", def)
+	}
+	if err := s.SetDefaultType(ctx, "new", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, def, _ := s.ShopTypes(ctx, "new"); def != "" {
+		t.Errorf("cleared default = %q", def)
+	}
+
+	// Removing a kind from the shop drops it as the default too.
+	_ = s.SetDefaultType(ctx, "new", "SALON")
+	_ = s.SetShopTypes(ctx, "new", []string{"RESTAURANT"}, "admin1")
+	if _, def, _ := s.ShopTypes(ctx, "new"); def != "" {
+		t.Errorf("default for a removed kind must go, got %q", def)
+	}
+	if !s.HasType(ctx, "new", "RESTAURANT") || s.HasType(ctx, "new", "SALON") {
+		t.Error("HasType wrong")
+	}
+	rows, _, _ := s.List(ctx, ListFilter{Search: "New Salon"})
+	if len(rows) != 1 || len(rows[0].Types) != 1 || rows[0].Types[0] != "RESTAURANT" {
+		t.Errorf("admin list types = %+v", rows)
 	}
 }

@@ -171,6 +171,7 @@ type rulesServices struct {
 	resources  []domain.BookingResource
 	exceptions []domain.AvailabilityException
 	prices     map[string]domain.ProviderPrice // resource|service
+	rules      []domain.AvailabilityRule       // working-hours rules (with breaks)
 }
 
 func (s *rulesServices) GetResource(_ context.Context, id string) (*domain.BookingResource, error) {
@@ -199,7 +200,7 @@ func (s *rulesServices) GetCategoryIDBySubCategory(context.Context, string) (str
 	return "", nil
 }
 func (s *rulesServices) ListAvailabilityRules(context.Context, string, string) ([]domain.AvailabilityRule, error) {
-	return nil, nil
+	return s.rules, nil
 }
 func (s *rulesServices) ListAvailabilityExceptions(context.Context, string, string, time.Time) ([]domain.AvailabilityException, error) {
 	return s.exceptions, nil

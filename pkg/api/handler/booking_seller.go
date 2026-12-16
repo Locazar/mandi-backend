@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -161,6 +163,8 @@ type enableServiceRequest struct {
 	Active          bool   `json:"active"`
 	// SlotStepMin: minutes between bookable start times; omit to leave as is.
 	SlotStepMin *int `json:"slot_step_min"`
+	// AppointmentType: one of the shop's appointment types; omit to leave as is.
+	AppointmentType *string `json:"appointment_type"`
 }
 
 // EnableService toggles a sub-category into appointment scheduling.
@@ -174,6 +178,14 @@ func (h *BookingSellerHandler) EnableService(c *gin.Context) {
 		response.ErrorResponse(c, http.StatusBadRequest, "Validation failed", err, nil)
 		return
 	}
+	if req.AppointmentType != nil {
+		key := strings.ToUpper(strings.TrimSpace(*req.AppointmentType))
+		if key != "" && !h.access.HasType(c.Request.Context(), shopID, key) {
+			response.ErrorResponse(c, http.StatusBadRequest, "That appointment type isn't enabled for your shop", nil, nil)
+			return
+		}
+		req.AppointmentType = &key
+	}
 	svc, err := h.admin.EnableService(c.Request.Context(), interfaces.EnableServiceInput{
 		ShopID:          shopID,
 		SubCategoryID:   req.SubCategoryID,
@@ -184,6 +196,7 @@ func (h *BookingSellerHandler) EnableService(c *gin.Context) {
 		Location:        domain.ServiceLocation(req.Location),
 		Active:          req.Active,
 		SlotStepMin:     req.SlotStepMin,
+		AppointmentType: req.AppointmentType,
 	})
 	if err != nil {
 		response.ErrorResponse(c, http.StatusBadRequest, "Failed to save service", err, nil)
@@ -468,4 +481,50 @@ func (h *BookingSellerHandler) requireAccess(c *gin.Context, shopID string) bool
 	response.ErrorResponse(c, http.StatusForbidden,
 		"Appointments aren't enabled for your shop yet. Please contact Locazar support.", nil, nil)
 	return false
+}
+
+// GetTypes lists the appointment types the admin gave this shop and which one
+// the seller made their default.
+func (h *BookingSellerHandler) GetTypes(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok {
+		return
+	}
+	types, def, err := h.access.ShopTypes(c.Request.Context(), shopID)
+	if err != nil {
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to load appointment types", err, nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "Appointment types", gin.H{
+		"allowed": h.access.Allowed(c.Request.Context(), shopID),
+		"types":   types,
+		"default": def,
+	})
+}
+
+type setDefaultTypeRequest struct {
+	// Type is the key to make the default; empty clears the default.
+	Type string `json:"type"`
+}
+
+// SetDefaultType saves (or, with an empty type, clears) the seller's default
+// appointment type, so Appointments opens straight into it.
+func (h *BookingSellerHandler) SetDefaultType(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok {
+		return
+	}
+	var req setDefaultTypeRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.ErrorResponse(c, http.StatusBadRequest, "Validation failed", err, nil)
+		return
+	}
+	switch err := h.access.SetDefaultType(c.Request.Context(), shopID, req.Type); {
+	case err == nil:
+		response.SuccessResponse(c, http.StatusOK, "Default saved", gin.H{"default": strings.ToUpper(strings.TrimSpace(req.Type))})
+	case errors.Is(err, bookingaccess.ErrInvalidType):
+		response.ErrorResponse(c, http.StatusBadRequest, "That appointment type isn't enabled for your shop", err, nil)
+	default:
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to save the default", err, nil)
+	}
 }

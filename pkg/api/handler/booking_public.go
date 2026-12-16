@@ -99,7 +99,46 @@ func (h *BookingPublicHandler) GetShopBookingConfig(c *gin.Context) {
 		"timezone":       cfg.String("booking.timezone"),
 		"minLeadMin":     cfg.Int("booking.minLeadMin"),
 		"maxAdvanceDays": cfg.Int("booking.maxAdvanceDays"),
+		// Shown on the booking page ("free to cancel until …", "slot held for …").
+		"cancelCutoffMin": cfg.Int("cancel.lateCancelMin"),
+		"graceMin":        cfg.Int("late.graceMin"),
+		"slotStepMin":     cfg.Int("slot.stepMin"),
 	})
+}
+
+// publicStaff is a staff member as customers see it: no internal fields.
+type publicStaff struct {
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Role       string   `json:"role"`
+	ServiceIDs []string `json:"service_ids"`
+}
+
+// ListShopStaff returns the shop's active staff members and the services each
+// offers, so a customer can pick who they want (or "any available"). Chairs and
+// other equipment are not people and are left out. A staff member with no
+// services listed offers every service.
+func (h *BookingPublicHandler) ListShopStaff(c *gin.Context) {
+	// A shop with booking off shows no staff.
+	if cfg, err := h.config.Resolve(c.Request.Context(), interfaces.ConfigScope{ShopID: c.Param("shop_id")}); err != nil || !cfg.Bool("booking.enabled") {
+		response.SuccessResponse(c, http.StatusOK, "Booking staff", []publicStaff{})
+		return
+	}
+	res, err := h.admin.ListResources(c.Request.Context(), c.Param("shop_id"), true)
+	if err != nil {
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to list staff", err, nil)
+		return
+	}
+	out := make([]publicStaff, 0, len(res))
+	for _, r := range res {
+		if r.Type != domain.ResourceStaff {
+			continue
+		}
+		ids := make([]string, 0, len(r.ServiceIDs))
+		ids = append(ids, r.ServiceIDs...)
+		out = append(out, publicStaff{ID: r.ID, Name: r.Name, Role: "", ServiceIDs: ids})
+	}
+	response.SuccessResponse(c, http.StatusOK, "Booking staff", out)
 }
 
 // ListShopServices returns a shop's active bookable services.

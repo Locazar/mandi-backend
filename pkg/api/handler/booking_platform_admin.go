@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -116,4 +117,46 @@ func (h *BookingPlatformAdminHandler) PutCancelReasons(c *gin.Context) {
 		return
 	}
 	response.SuccessResponse(c, http.StatusOK, "Cancel reasons saved", gin.H{"reasons": reasons})
+}
+
+// ListTypes is the catalogue of appointment types an admin can give a shop.
+func (h *BookingPlatformAdminHandler) ListTypes(c *gin.Context) {
+	types, err := h.access.AllTypes(c.Request.Context())
+	if err != nil {
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to load appointment types", err, nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "Appointment types", types)
+}
+
+type setShopTypesRequest struct {
+	Types []string `json:"types"`
+}
+
+// SetShopTypes replaces the appointment types a shop has. Several are allowed;
+// with more than one the seller gets a picker when opening Appointments.
+func (h *BookingPlatformAdminHandler) SetShopTypes(c *gin.Context) {
+	shopID := strings.TrimSpace(c.Param("shop_id"))
+	var req setShopTypesRequest
+	if shopID == "" || c.ShouldBindJSON(&req) != nil {
+		response.ErrorResponse(c, http.StatusBadRequest, "shop_id and types are required", nil, nil)
+		return
+	}
+	ok, err := h.access.ShopExists(c.Request.Context(), shopID)
+	if err != nil {
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to check the shop", err, nil)
+		return
+	}
+	if !ok {
+		response.ErrorResponse(c, http.StatusNotFound, "Shop not found", nil, nil)
+		return
+	}
+	switch err := h.access.SetShopTypes(c.Request.Context(), shopID, req.Types, c.GetString("userId")); {
+	case err == nil:
+		response.SuccessResponse(c, http.StatusOK, "Appointment types saved", gin.H{"shop_id": shopID, "types": req.Types})
+	case errors.Is(err, bookingaccess.ErrInvalidType):
+		response.ErrorResponse(c, http.StatusBadRequest, "Unknown appointment type", err, nil)
+	default:
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to save", err, nil)
+	}
 }
