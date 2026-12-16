@@ -404,6 +404,8 @@ var sellerActionStatus = map[string]domain.BookingStatus{
 	"done":    domain.BookingCompleted,
 	"no-show": domain.BookingNoShow,
 	"cancel":  domain.BookingCancelledBySeller,
+	// Service stopped midway; the note (reason) is required.
+	"incomplete": domain.BookingIncomplete,
 }
 
 // bookingActionRequest is an optional body for BookingAction — only

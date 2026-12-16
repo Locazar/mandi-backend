@@ -123,6 +123,8 @@ const (
 	PrefixBookingAvailRule    IDPrefix = "bavr"
 	PrefixBookingAvailExc     IDPrefix = "bave"
 	PrefixBookingNotifSub     IDPrefix = "bns"
+	PrefixBookingBlock        IDPrefix = "bblk"
+	PrefixBlockedCustomer     IDPrefix = "bcus"
 	PrefixBookingNotifLog     IDPrefix = "bnl"
 	PrefixCustomerBookingProf IDPrefix = "cbkp"
 )
@@ -158,7 +160,7 @@ var allPrefixes = []IDPrefix{
 	PrefixBookingService, PrefixBookingResource, PrefixBooking, PrefixBookingEvent,
 	PrefixBookingWaitlist, PrefixBookingConfigOvr, PrefixBookingAvailRule,
 	PrefixBookingAvailExc, PrefixBookingNotifSub, PrefixBookingNotifLog,
-	PrefixCustomerBookingProf,
+	PrefixCustomerBookingProf, PrefixBookingBlock, PrefixBlockedCustomer,
 }
 
 // NewID returns a fresh typed-prefix identifier, e.g. "usr_x7k2q9m4p3...".

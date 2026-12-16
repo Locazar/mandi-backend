@@ -120,6 +120,16 @@ func main() {
 		go runOnboardingNudgeTicker(nudgeCtx, nudgeUC)
 	}
 
+	// Booking requests nobody answered in time, and offered times nobody
+	// answered, lapse here. ExpireRequests only acts on shops that turned
+	// request expiry on and re-checks each booking's status first, so a tick is
+	// a no-op for everyone else and running twice changes nothing.
+	if bookingUC, bookingErr := di.InitializeBookingUseCase(cfg); bookingErr != nil {
+		log.Printf("Warning: Could not initialize booking use-case for the expiry sweep ticker: %v", bookingErr)
+	} else {
+		go runBookingExpiryTicker(nudgeCtx, bookingUC)
+	}
+
 	// Same in-process sweep for customer onboarding nudges; a no-op every tick
 	// while the Enabled toggle in admin-portal is off (its default).
 	if customerNudgeUC, customerNudgeErr := di.InitializeCustomerNudgeUseCase(cfg); customerNudgeErr != nil {
@@ -225,6 +235,47 @@ func runOnboardingNudgeTicker(ctx context.Context, uc usecaseinterfaces.Onboardi
 		select {
 		case <-ctx.Done():
 			log.Println("onboarding-nudge ticker: stopped")
+			return
+		case <-ticker.C:
+			sweep()
+		}
+	}
+}
+
+// runBookingExpiryTicker lapses unanswered booking requests every minute until
+// ctx is cancelled. A panic in one tick is logged and the ticker carries on.
+func runBookingExpiryTicker(ctx context.Context, uc usecaseinterfaces.BookingUseCase) {
+	sweep := func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("WARN [booking expiry ticker]: sweep panicked: %v", r)
+			}
+		}()
+		result, err := uc.ExpireRequests(ctx)
+		if err != nil {
+			log.Printf("WARN [booking expiry ticker]: sweep failed: %v", err)
+		} else if result.Expired > 0 || result.ProposalsLapsed > 0 || result.Errors > 0 {
+			log.Printf("[booking expiry ticker]: expired=%d proposals_lapsed=%d skipped=%d errors=%d", result.Expired, result.ProposalsLapsed, result.Skipped, result.Errors)
+		}
+		// Arrival rules (no-show prompts, automatic no-show/completion, overrun
+		// messages) run in the same tick; each is a no-op for shops that have
+		// not turned arrival automation on.
+		arrival, err := uc.SweepArrivals(ctx)
+		if err != nil {
+			log.Printf("WARN [booking arrival ticker]: sweep failed: %v", err)
+			return
+		}
+		if arrival.Prompts+arrival.AutoNoShows+arrival.EndPrompts+arrival.AutoCompleted+arrival.OverrunNotices+arrival.Errors > 0 {
+			log.Printf("[booking arrival ticker]: prompts=%d auto_no_shows=%d end_prompts=%d auto_completed=%d overrun_notices=%d errors=%d",
+				arrival.Prompts, arrival.AutoNoShows, arrival.EndPrompts, arrival.AutoCompleted, arrival.OverrunNotices, arrival.Errors)
+		}
+	}
+	sweep()
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
 			return
 		case <-ticker.C:
 			sweep()

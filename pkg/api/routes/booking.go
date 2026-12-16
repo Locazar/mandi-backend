@@ -50,6 +50,10 @@ func BookingRoutes(
 			pub.GET("/:code", publicH.GetStatus)
 			pub.POST("/:code/cancel", publicH.CancelByCode)
 			pub.POST("/:code/checkin", publicH.CheckinByCode)
+			pub.POST("/:code/running-late", publicH.ReportRunningLate)
+			pub.POST("/:code/reschedule", publicH.RescheduleByCode)
+			pub.POST("/:code/proposal/accept", publicH.AcceptProposal)
+			pub.POST("/:code/proposal/decline", publicH.DeclineProposal)
 			// Customer feedback after a completed visit (one per booking).
 			pub.GET("/:code/feedback", publicH.GetFeedback)
 			pub.POST("/:code/feedback", publicH.SubmitFeedback)
@@ -86,6 +90,22 @@ func BookingRoutes(
 		seller.POST("/assignments/:id", sellerH.AssignResource)
 		seller.GET("/visits/:id", sellerH.GetVisit)
 		seller.PUT("/visits/:id", sellerH.SaveVisit)
+		seller.GET("/history/:id", sellerH.GetCustomerHistory)
+		// Offer a customer another time; how reliably requests get answered.
+		seller.POST("/proposals/:id", sellerH.ProposeTime)
+		seller.GET("/response-score", sellerH.GetResponseScore)
+		// Arrival handling: late customer choices, "running late" answers,
+		// undoing a no-show, holding off the no-show prompt.
+		seller.GET("/late-options/:id", sellerH.GetLateOptions)
+		seller.POST("/late-actions/:id", sellerH.ApplyLateAction)
+		seller.POST("/late-decisions/:id", sellerH.DecideRunningLate)
+		seller.POST("/no-show-undos/:id", sellerH.UndoNoShow)
+		seller.POST("/arrival-waits/:id", sellerH.WaitMore)
+
+		// Blocked time (supplier visit, lunch, …): nothing can be booked inside.
+		seller.GET("/blocks", sellerH.ListBlocks)
+		seller.POST("/blocks", sellerH.CreateBlock)
+		seller.DELETE("/blocks/:id", sellerH.DeleteBlock)
 
 		seller.GET("/calendar-feed-url", sellerH.GetCalendarFeedURL)
 	}

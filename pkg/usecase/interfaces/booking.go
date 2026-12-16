@@ -39,6 +39,9 @@ type AvailabilitySlot struct {
 	Start      time.Time `json:"start"`
 	End        time.Time `json:"end"`
 	ResourceID string    `json:"resource_id"`
+	// LowPriority marks a start that would leave an unbookable gap; such
+	// slots are only returned when few normal slots remain.
+	LowPriority bool `json:"low_priority,omitempty"`
 }
 
 // CreateBookingInput is the data needed to create a booking.
@@ -52,6 +55,49 @@ type CreateBookingInput struct {
 	CustomerPhone string
 	Source        domain.BookingSource
 	Note          string
+	// IdempotencyKey makes a retried request return the original booking.
+	IdempotencyKey string
+	// ConfirmOverlap is the customer's yes to booking a time that overlaps
+	// another booking of theirs.
+	ConfirmOverlap bool
+}
+
+// BookingSweepResult is what one expiry sweep did.
+type BookingSweepResult struct {
+	Expired         int `json:"expired"`
+	ProposalsLapsed int `json:"proposals_lapsed"`
+	Skipped         int `json:"skipped"`
+	Errors          int `json:"errors"`
+}
+
+// ArrivalSweepResult is what one arrival sweep did.
+type ArrivalSweepResult struct {
+	Prompts        int `json:"no_show_prompts"`
+	AutoNoShows    int `json:"auto_no_shows"`
+	EndPrompts     int `json:"end_prompts"`
+	AutoCompleted  int `json:"auto_completed"`
+	OverrunNotices int `json:"overrun_notices"`
+	Skipped        int `json:"skipped"`
+	Errors         int `json:"errors"`
+}
+
+// LateOptions describes the choices for a customer who arrived late.
+type LateOptions struct {
+	LateMinutes      int        `json:"late_minutes"`
+	GraceMin         int        `json:"grace_min"`
+	NeedsDecision    bool       `json:"needs_decision"`
+	Default          string     `json:"default"`           // the shop's setting: ASK, SHORTEN or FULL
+	ShortenedMinutes int        `json:"shortened_minutes"` // minutes left if shortened to fit the slot
+	NextSlotFree     bool       `json:"next_slot_free"`    // serving in full would not clash with the next booking
+	ServeInFullEnd   *time.Time `json:"serve_in_full_end"`
+	NextFreeStart    *time.Time `json:"next_free_start"` // earliest time today the booking could move to
+}
+
+// ResponseScore is how reliably a shop answers booking requests.
+type ResponseScore struct {
+	Answered int64 `json:"answered"`
+	Expired  int64 `json:"expired"`
+	Score    int   `json:"score"`
 }
 
 // BookingUseCase is the booking engine orchestration (Phase 1: SLOT + TOKEN).
@@ -74,6 +120,29 @@ type BookingUseCase interface {
 	// the booking record (CancelReason), and to the seller as a self-ack.
 	Transition(ctx context.Context, bookingID, requireShopID string, to domain.BookingStatus, actor domain.BookingEventActor, reason, note string) (*domain.Booking, error)
 
+	// RescheduleByCode moves the customer's own booking to a new time (limited
+	// count, only outside the free-change window).
+	RescheduleByCode(ctx context.Context, code string, newStart time.Time) (*domain.Booking, error)
+	// ProposeTime lets the owner offer another time; the customer answers with
+	// AcceptProposal / DeclineProposal.
+	ProposeTime(ctx context.Context, bookingID, shopID string, newStart time.Time) (*domain.Booking, error)
+	AcceptProposal(ctx context.Context, code string) (*domain.Booking, error)
+	DeclineProposal(ctx context.Context, code string) (*domain.Booking, error)
+	// ExpireRequests is the periodic job: lapse unanswered requests and
+	// unanswered proposals. Idempotent.
+	ExpireRequests(ctx context.Context) (BookingSweepResult, error)
+	ResponseScore(ctx context.Context, shopID string) (*ResponseScore, error)
+
+	// Arrival handling.
+	LateOptions(ctx context.Context, bookingID, shopID string) (*LateOptions, error)
+	ApplyLateAction(ctx context.Context, bookingID, shopID, action string) (*domain.Booking, error)
+	UndoNoShow(ctx context.Context, bookingID, shopID string) (*domain.Booking, error)
+	WaitMore(ctx context.Context, bookingID, shopID string) (*domain.Booking, error)
+	ReportRunningLate(ctx context.Context, code string, minutes int) (*domain.Booking, error)
+	DecideRunningLate(ctx context.Context, bookingID, shopID, decision string) (*domain.Booking, error)
+	// SweepArrivals is the periodic arrival job (see the booking ticker).
+	SweepArrivals(ctx context.Context) (ArrivalSweepResult, error)
+
 	// StartWalkIn records a walk-in customer whose service starts now. It holds
 	// no slot (start_at/end_at stay empty), so it never moves or blocks booked
 	// appointments; it shows in today's list via queue_date.
@@ -88,10 +157,30 @@ type BookingUseCase interface {
 	// SaveVisit stores the optional bill/payment/note for a completed booking.
 	SaveVisit(ctx context.Context, shopID, bookingID string, in SaveVisitInput) (*domain.BookingVisit, error)
 
+	// CreateBlock takes [Start, End) off the calendar so nothing can be booked
+	// in it. It is refused (ErrBlockHasBookings) while live bookings overlap.
+	CreateBlock(ctx context.Context, shopID string, in CreateBlockInput) (*domain.BookingBlock, error)
+	// DeleteBlock removes a block of this shop (gorm.ErrRecordNotFound if none).
+	DeleteBlock(ctx context.Context, shopID, blockID string) error
+	// ListBlocks returns the shop's blocks overlapping [from, to).
+	ListBlocks(ctx context.Context, shopID string, from, to time.Time) ([]domain.BookingBlock, error)
+
+	// CustomerHistory returns how often this booking's customer has visited the
+	// shop, since when, and their latest completed visits.
+	CustomerHistory(ctx context.Context, shopID, bookingID string) (*CustomerHistory, error)
+
 	// GetFeedbackPage returns what the public feedback page needs, by code.
 	GetFeedbackPage(ctx context.Context, code string) (*FeedbackPage, error)
 	// SubmitFeedback stores the customer's rating for a completed booking.
 	SubmitFeedback(ctx context.Context, code string, in SubmitFeedbackInput) (*domain.BookingFeedback, error)
+}
+
+// CreateBlockInput is a range of time to block off.
+type CreateBlockInput struct {
+	Start      time.Time
+	End        time.Time
+	Reason     string // optional, up to 200 characters
+	ResourceID string // optional; empty blocks the whole shop
 }
 
 // StartWalkInInput is a walk-in whose service starts immediately.
@@ -116,6 +205,23 @@ type SaveVisitInput struct {
 type VisitDetail struct {
 	Visit    *domain.BookingVisit    `json:"visit"`
 	Feedback *domain.BookingFeedback `json:"feedback"`
+}
+
+// CustomerHistory is the seller's view of a customer's past with the shop.
+type CustomerHistory struct {
+	// VisitNumber is this booking's place among the customer's completed
+	// visits: 1 for a first visit, 4 for "4th visit".
+	VisitNumber   int         `json:"visit_number"`
+	CustomerSince *time.Time  `json:"customer_since"`
+	PastVisits    []PastVisit `json:"past_visits"`
+}
+
+// PastVisit is one earlier completed visit.
+type PastVisit struct {
+	BookingID   string    `json:"booking_id"`
+	ServiceName string    `json:"service_name"`
+	At          time.Time `json:"at"`
+	PriceMinor  int64     `json:"price_minor"`
 }
 
 // SubmitFeedbackInput is a customer's rating.

@@ -41,13 +41,22 @@ func TestBookingRoutes_NoGinConflict(t *testing.T) {
 
 	// The service-desk and feedback routes must be in the tree.
 	want := map[string]bool{
-		"POST /api/seller/booking/walk-ins":             false,
-		"POST /api/seller/booking/assignments/:id":      false,
-		"GET /api/seller/booking/visits/:id":            false,
-		"PUT /api/seller/booking/visits/:id":            false,
-		"GET /api/booking/public/b/:code/feedback":      false,
-		"POST /api/booking/public/b/:code/feedback":     false,
-		"POST /api/seller/booking/bookings/:id/:action": false,
+		"POST /api/seller/booking/walk-ins":                 false,
+		"POST /api/seller/booking/assignments/:id":          false,
+		"GET /api/seller/booking/visits/:id":                false,
+		"PUT /api/seller/booking/visits/:id":                false,
+		"GET /api/seller/booking/history/:id":               false,
+		"GET /api/seller/booking/blocks":                    false,
+		"POST /api/seller/booking/blocks":                   false,
+		"DELETE /api/seller/booking/blocks/:id":             false,
+		"GET /api/booking/public/b/:code/feedback":          false,
+		"POST /api/booking/public/b/:code/feedback":         false,
+		"POST /api/seller/booking/bookings/:id/:action":     false,
+		"POST /api/seller/booking/proposals/:id":            false,
+		"GET /api/seller/booking/response-score":            false,
+		"POST /api/booking/public/b/:code/reschedule":       false,
+		"POST /api/booking/public/b/:code/proposal/accept":  false,
+		"POST /api/booking/public/b/:code/proposal/decline": false,
 	}
 	for _, r := range engine.Routes() {
 		if _, ok := want[r.Method+" "+r.Path]; ok {

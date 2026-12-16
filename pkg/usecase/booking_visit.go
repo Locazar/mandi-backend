@@ -13,6 +13,7 @@ import (
 	"github.com/rohit221990/mandi-backend/pkg/domain"
 	repointerfaces "github.com/rohit221990/mandi-backend/pkg/repository/interfaces"
 	ucinterfaces "github.com/rohit221990/mandi-backend/pkg/usecase/interfaces"
+	"gorm.io/gorm"
 )
 
 // Walk-in start, provider reassignment, visit summary and customer feedback.
@@ -400,4 +401,101 @@ func (uc *bookingUseCase) serviceNames(ctx context.Context, ids []string) string
 		}
 	}
 	return strings.Join(names, ", ")
+}
+
+// maxPastVisits is how many earlier visits the booking detail lists.
+const maxPastVisits = 5
+
+func (uc *bookingUseCase) CustomerHistory(ctx context.Context, shopID, bookingID string) (*ucinterfaces.CustomerHistory, error) {
+	b, err := uc.bookings.GetBookingByID(ctx, bookingID)
+	if err != nil {
+		return nil, err
+	}
+	if b.ShopID != shopID {
+		return nil, ErrBookingForbidden
+	}
+	stats, err := uc.bookings.CustomerVisitHistory(ctx, shopID, b.CustomerID, b.CustomerPhone, b.ID, maxPastVisits)
+	if err != nil {
+		return nil, err
+	}
+	out := &ucinterfaces.CustomerHistory{
+		VisitNumber:   int(stats.Completed) + 1,
+		CustomerSince: &b.CreatedAt,
+		PastVisits:    []ucinterfaces.PastVisit{},
+	}
+	if stats.FirstSeen != nil && stats.FirstSeen.Before(b.CreatedAt) {
+		out.CustomerSince = stats.FirstSeen
+	}
+	names := map[string]string{}
+	for _, row := range stats.Recent {
+		name := ""
+		if len(row.ServiceIDs) > 0 {
+			id := row.ServiceIDs[0]
+			if n, ok := names[id]; ok {
+				name = n
+			} else {
+				// A removed service just shows no name.
+				if svc, err := uc.services.GetService(ctx, id); err == nil && svc != nil {
+					name = svc.Name
+				}
+				names[id] = name
+			}
+		}
+		out.PastVisits = append(out.PastVisits, ucinterfaces.PastVisit{
+			BookingID: row.BookingID, ServiceName: name, At: row.At, PriceMinor: row.PriceMinor,
+		})
+	}
+	return out, nil
+}
+
+const (
+	maxBlockReasonLen = 200
+	maxBlockSpan      = 24 * time.Hour
+)
+
+func (uc *bookingUseCase) CreateBlock(ctx context.Context, shopID string, in ucinterfaces.CreateBlockInput) (*domain.BookingBlock, error) {
+	reason := strings.TrimSpace(in.Reason)
+	if in.Start.IsZero() || !in.End.After(in.Start) || in.End.Sub(in.Start) > maxBlockSpan ||
+		len([]rune(reason)) > maxBlockReasonLen || !in.End.After(uc.clock.Now()) {
+		return nil, ErrInvalidInput
+	}
+	var resourceID *string
+	if in.ResourceID != "" {
+		res, err := uc.services.GetResource(ctx, in.ResourceID)
+		if err != nil {
+			return nil, err
+		}
+		if res.ShopID != shopID {
+			return nil, ErrInvalidInput
+		}
+		id := res.ID
+		resourceID = &id
+	}
+	n, err := uc.bookings.CountActiveBookingsOverlapping(ctx, shopID, in.Start, in.End)
+	if err != nil {
+		return nil, err
+	}
+	if n > 0 {
+		return nil, ErrBlockHasBookings
+	}
+	b := &domain.BookingBlock{ShopID: shopID, ResourceID: resourceID, StartAt: in.Start.UTC(), EndAt: in.End.UTC(), Reason: reason}
+	if err := uc.bookings.CreateBlock(ctx, b); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+func (uc *bookingUseCase) DeleteBlock(ctx context.Context, shopID, blockID string) error {
+	ok, err := uc.bookings.DeleteBlock(ctx, shopID, blockID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+func (uc *bookingUseCase) ListBlocks(ctx context.Context, shopID string, from, to time.Time) ([]domain.BookingBlock, error) {
+	return uc.bookings.ListBlocks(ctx, shopID, "", from, to)
 }

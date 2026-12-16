@@ -125,3 +125,39 @@ func minTime(a, b time.Time) time.Time {
 	}
 	return b
 }
+
+// SlotCandidate is a possible start time and whether it is LOW_PRIORITY.
+type SlotCandidate struct {
+	Start time.Time
+	// Low is true when taking this start would leave a gap shorter than the
+	// shortest service the shop sells (before it or after it), a hole nobody
+	// could book. Starts at the edge of a free block leave no gap and are
+	// normal.
+	Low bool
+}
+
+// GenerateClassifiedSlots is GenerateSlots plus the LOW_PRIORITY rule.
+// shortest is the shortest service (with buffer) the shop sells; zero turns
+// the rule off.
+func GenerateClassifiedSlots(free []Interval, plannedDur time.Duration, stepMin int, earliest time.Time, shortest time.Duration) []SlotCandidate {
+	if stepMin <= 0 || plannedDur <= 0 {
+		return nil
+	}
+	step := time.Duration(stepMin) * time.Minute
+	var out []SlotCandidate
+	for _, iv := range free {
+		if !iv.valid() {
+			continue
+		}
+		for t := iv.Start; !t.Add(plannedDur).After(iv.End); t = t.Add(step) {
+			if t.Before(earliest) {
+				continue
+			}
+			before := t.Sub(iv.Start)
+			after := iv.End.Sub(t.Add(plannedDur))
+			low := shortest > 0 && ((before > 0 && before < shortest) || (after > 0 && after < shortest))
+			out = append(out, SlotCandidate{Start: t, Low: low})
+		}
+	}
+	return out
+}

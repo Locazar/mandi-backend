@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"sort"
 	"strings"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	repointerfaces "github.com/rohit221990/mandi-backend/pkg/repository/interfaces"
 	svcbooking "github.com/rohit221990/mandi-backend/pkg/service/booking"
 	ucinterfaces "github.com/rohit221990/mandi-backend/pkg/usecase/interfaces"
+	"gorm.io/gorm"
 )
 
 // Sentinel errors surfaced to handlers for appropriate HTTP status mapping.
@@ -28,6 +31,8 @@ var (
 	ErrQueueFull         = errors.New("the queue is full")
 	ErrInvalidTransition = errors.New("invalid status transition")
 	ErrBookingForbidden  = errors.New("booking does not belong to this shop")
+	ErrTimeBlocked       = errors.New("that time is blocked off")
+	ErrBlockHasBookings  = errors.New("there are bookings in that time; move or cancel them first")
 )
 
 type bookingUseCase struct {
@@ -117,29 +122,112 @@ func (uc *bookingUseCase) AvailableSlots(ctx context.Context, shopID string, ser
 	if err != nil {
 		return nil, err
 	}
+	providers, equipment, err := uc.splitEquipment(ctx, shopID, equipmentType(svcs), resources)
+	if err != nil {
+		return nil, err
+	}
+
+	dayEnd := dayStart.AddDate(0, 0, 1)
+	shortest, err := uc.shortestServiceDuration(ctx, cfg, shopID)
+	if err != nil {
+		return nil, err
+	}
+	eqBusy, err := uc.equipmentBusy(ctx, shopID, equipment, dayStart.UTC(), dayEnd.UTC())
+	if err != nil {
+		return nil, err
+	}
+	ordered, err := uc.byFewestBookings(ctx, providers, dayStart.UTC(), dayEnd.UTC())
+	if err != nil {
+		return nil, err
+	}
 
 	stepMin := cfg.Int("slot.stepMin")
-	var slots []ucinterfaces.AvailabilitySlot
-	for _, res := range resources {
-		plannedDur := uc.plannedDuration(ctx, cfg, res.ID, svcs)
+	type merged struct{ slot ucinterfaces.AvailabilitySlot }
+	byStart := map[int64]*merged{}
+	var order []int64
+	var perProvider []ucinterfaces.AvailabilitySlot
+	for _, res := range ordered {
+		svcsForRes, err := uc.servicesFor(ctx, res.ID, svcs)
+		if err != nil {
+			return nil, err
+		}
+		plannedDur := uc.plannedDuration(ctx, cfg, res.ID, svcsForRes)
 		free, err := uc.freeIntervals(ctx, cfg, shopID, res.ID, date, location)
 		if err != nil {
 			return nil, err
 		}
-		for _, t := range svcbooking.GenerateSlots(free, plannedDur, stepMin, earliest) {
-			slots = append(slots, ucinterfaces.AvailabilitySlot{
-				Start:      t.UTC(),
-				End:        t.Add(plannedDur).UTC(),
-				ResourceID: res.ID,
-			})
+		for _, c := range svcbooking.GenerateClassifiedSlots(free, plannedDur, stepMin, earliest, shortest) {
+			end := c.Start.Add(plannedDur)
+			if len(equipment) > 0 && len(freeEquipment(equipment, eqBusy, c.Start, end)) == 0 {
+				continue // every shared chair/machine is taken
+			}
+			slot := ucinterfaces.AvailabilitySlot{Start: c.Start.UTC(), End: end.UTC(), ResourceID: res.ID, LowPriority: c.Low}
+			if resourceID != "" {
+				perProvider = append(perProvider, slot)
+				continue
+			}
+			// "Any available": a time shows once if any provider is free. The
+			// provider with the fewest bookings is listed first, so it wins.
+			key := slot.Start.Unix()
+			m, seen := byStart[key]
+			if !seen {
+				byStart[key] = &merged{slot: slot}
+				order = append(order, key)
+				continue
+			}
+			if m.slot.LowPriority && !slot.LowPriority {
+				m.slot = slot // a normal slot with another provider beats a low one
+			}
 		}
 	}
-	return slots, nil
+	all := perProvider
+	for _, k := range order {
+		all = append(all, byStart[k].slot)
+	}
+	sort.SliceStable(all, func(i, j int) bool { return all[i].Start.Before(all[j].Start) })
+	return applyLowPriority(all, cfg.Int("slot.lowPriorityShowBelow")), nil
+}
+
+func filterResource(rs []domain.BookingResource, id string) []domain.BookingResource {
+	var out []domain.BookingResource
+	for _, r := range rs {
+		if r.ID == id {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// applyLowPriority keeps normal slots, and adds the low-priority ones only
+// when fewer than showBelow normal slots remain.
+func applyLowPriority(all []ucinterfaces.AvailabilitySlot, showBelow int) []ucinterfaces.AvailabilitySlot {
+	normal := 0
+	for _, s := range all {
+		if !s.LowPriority {
+			normal++
+		}
+	}
+	if normal >= showBelow {
+		out := make([]ucinterfaces.AvailabilitySlot, 0, normal)
+		for _, s := range all {
+			if !s.LowPriority {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return all
 }
 
 // freeIntervals builds the free time for a resource on a date: working hours
 // minus breaks, exceptions, active bookings and absorber blocks.
 func (uc *bookingUseCase) freeIntervals(ctx context.Context, cfg svcbooking.ResolvedConfig, shopID, resourceID string, date time.Time, location *time.Location) ([]svcbooking.Interval, error) {
+	return uc.freeIntervalsIgnoring(ctx, cfg, shopID, resourceID, date, location, "")
+}
+
+// freeIntervalsIgnoring is freeIntervals as if booking ignoreID did not exist,
+// so a booking can be moved into time that overlaps its own current slot.
+func (uc *bookingUseCase) freeIntervalsIgnoring(ctx context.Context, cfg svcbooking.ResolvedConfig, shopID, resourceID string, date time.Time, location *time.Location, ignoreID string) ([]svcbooking.Interval, error) {
 	weekday := int(date.In(location).Weekday())
 
 	// Prefer resource-scoped rules, fall back to shop-scoped.
@@ -217,9 +305,21 @@ func (uc *bookingUseCase) freeIntervals(ctx context.Context, cfg svcbooking.Reso
 		return nil, err
 	}
 	for _, b := range active {
+		if b.ID == ignoreID {
+			continue
+		}
 		if b.StartAt != nil && b.EndAt != nil {
 			busy = append(busy, svcbooking.Interval{Start: b.StartAt.In(location), End: b.EndAt.In(location)})
 		}
+	}
+
+	// Time the seller blocked off (shop-wide or for this provider).
+	blocks, err := uc.bookings.ListBlocks(ctx, shopID, resourceID, dayStart.UTC(), dayEnd.UTC())
+	if err != nil {
+		return nil, err
+	}
+	for _, bl := range blocks {
+		busy = append(busy, svcbooking.Interval{Start: bl.StartAt.In(location), End: bl.EndAt.In(location)})
 	}
 
 	// Absorber blocks (slack.mode = ABSORBER_BLOCKS).
@@ -244,6 +344,22 @@ func (uc *bookingUseCase) CreateBooking(ctx context.Context, in ucinterfaces.Cre
 	}
 	if !cfg.Bool("booking.enabled") {
 		return nil, ErrBookingDisabled
+	}
+
+	// A retried request (double tap, network retry) returns the booking the
+	// first request made instead of creating a second one.
+	key := strings.TrimSpace(in.IdempotencyKey)
+	if len(key) > 80 {
+		return nil, fmt.Errorf("%w: idempotency key is too long", ErrInvalidInput)
+	}
+	if key != "" {
+		existing, gerr := uc.bookings.GetBookingByIdempotencyKey(ctx, in.ShopID, key)
+		if gerr == nil {
+			return existing, nil
+		}
+		if !errors.Is(gerr, gorm.ErrRecordNotFound) {
+			return nil, gerr
+		}
 	}
 
 	now := uc.clock.Now()
@@ -277,7 +393,14 @@ func (uc *bookingUseCase) CreateBooking(ctx context.Context, in ucinterfaces.Cre
 		return nil, err
 	}
 
-	// Candidate resources: the chosen one, or every eligible one for "any".
+	// Customer rules for self-service bookings: the shop's blocked list, the
+	// per-day limit, overlapping bookings and the no-show history.
+	needsApproval, approvalNote, err := uc.checkCustomer(ctx, cfg, in, svcs, now)
+	if err != nil {
+		return nil, err
+	}
+
+	// Candidate providers: the chosen one, or every eligible one for "any".
 	resources, err := uc.eligibleResources(ctx, in.ShopID, in.ResourceID, in.ServiceIDs)
 	if err != nil {
 		return nil, err
@@ -285,9 +408,26 @@ func (uc *bookingUseCase) CreateBooking(ctx context.Context, in ucinterfaces.Cre
 	if len(resources) == 0 {
 		return nil, ErrNoResource
 	}
+	providers, equipment, err := uc.splitEquipment(ctx, in.ShopID, equipmentType(svcs), resources)
+	if err != nil {
+		return nil, err
+	}
+	if len(providers) == 0 {
+		return nil, ErrNoResource
+	}
+	// "Any available" goes to the qualified provider with the fewest bookings
+	// that day, so work is shared evenly.
+	location := loc(cfg)
+	dayStart := time.Date(in.Start.In(location).Year(), in.Start.In(location).Month(), in.Start.In(location).Day(), 0, 0, 0, 0, location)
+	if in.ResourceID == "" {
+		providers, err = uc.byFewestBookings(ctx, providers, dayStart.UTC(), dayStart.AddDate(0, 0, 1).UTC())
+		if err != nil {
+			return nil, err
+		}
+	}
 
 	status := domain.BookingConfirmed
-	if cfg.String("booking.approvalMode") == "REQUEST" {
+	if cfg.String("booking.approvalMode") == "REQUEST" || needsApproval {
 		status = domain.BookingRequested
 	}
 
@@ -298,55 +438,188 @@ func (uc *bookingUseCase) CreateBooking(ctx context.Context, in ucinterfaces.Cre
 
 	anyResource := in.ResourceID == ""
 	var lastErr error
-	for _, res := range resources {
-		plannedDur := uc.plannedDuration(ctx, cfg, res.ID, svcs)
+	for _, res := range providers {
+		svcsForRes, err := uc.servicesFor(ctx, res.ID, svcs)
+		if err != nil {
+			return nil, err
+		}
+		plannedDur := uc.plannedDuration(ctx, cfg, res.ID, svcsForRes)
 		end := in.Start.Add(plannedDur)
 		resID := res.ID
-		b := &domain.Booking{
-			Code:                 code,
-			ShopID:               in.ShopID,
-			ServiceIDs:           in.ServiceIDs,
-			ResourceID:           &resID,
-			AnyResource:          anyResource,
-			Mode:                 domain.BookingModeSlot,
-			CustomerName:         in.CustomerName,
-			CustomerPhone:        in.CustomerPhone,
-			Source:               in.Source,
-			Status:               status,
-			StartAt:              &in.Start,
-			EndAt:                &end,
-			PlannedDurationMin:   int(plannedDur / time.Minute),
-			PriceDisplayCurrency: "INR",
+		// Nothing can be booked into time the seller blocked off.
+		if blocked, berr := uc.bookings.ListBlocks(ctx, in.ShopID, res.ID, in.Start, end); berr != nil {
+			return nil, berr
+		} else if len(blocked) > 0 {
+			lastErr = ErrTimeBlocked
+			continue
 		}
-		if in.CustomerID != "" {
-			b.CustomerID = &in.CustomerID
-		}
-		if in.Note != "" {
-			b.Note = in.Note
-		}
-		for _, s := range svcs {
-			b.PriceDisplayAmountMinor += s.PriceDisplayAmountMinor
-		}
-
-		err := uc.createBookingFreshCode(ctx, b)
-		if err == nil {
-			_ = uc.appendCreatedEvent(ctx, b, in.Source)
-			if !sellerInitiated(in.Source) {
-				uc.notifyNewBooking(b)
+		// A booking also needs a free shared chair/machine when the service
+		// uses one: every free candidate is tried, since a concurrent booking
+		// may take one before this insert lands.
+		candidates := []*domain.BookingResource{nil}
+		if len(equipment) > 0 {
+			busy, eerr := uc.equipmentBusy(ctx, in.ShopID, equipment, in.Start, end)
+			if eerr != nil {
+				return nil, eerr
 			}
-			return b, nil
+			free := freeEquipment(equipment, busy, in.Start, end)
+			if len(free) == 0 {
+				lastErr = ErrSlotTaken
+				continue
+			}
+			candidates = candidates[:0]
+			for i := range free {
+				candidates = append(candidates, &free[i])
+			}
 		}
-		var overlap repointerfaces.ErrBookingOverlap
-		if errors.As(err, &overlap) {
-			lastErr = ErrSlotTaken
-			continue // try next eligible resource (for "any")
+		for _, eq := range candidates {
+			b := &domain.Booking{
+				Code:                 code,
+				ShopID:               in.ShopID,
+				ServiceIDs:           in.ServiceIDs,
+				ResourceID:           &resID,
+				AnyResource:          anyResource,
+				Mode:                 domain.BookingModeSlot,
+				CustomerName:         in.CustomerName,
+				CustomerPhone:        in.CustomerPhone,
+				Source:               in.Source,
+				Status:               status,
+				StartAt:              &in.Start,
+				EndAt:                &end,
+				PlannedDurationMin:   int(plannedDur / time.Minute),
+				PriceDisplayCurrency: "INR",
+			}
+			if eq != nil {
+				eqID := eq.ID
+				b.EquipmentID = &eqID
+			}
+			if key != "" {
+				k := key
+				b.IdempotencyKey = &k
+			}
+			// An unanswered request lapses after the reply window (when the
+			// shop turned that on): the clock starts at opening time if the
+			// request arrives while the shop is closed.
+			if status == domain.BookingRequested && !sellerInitiated(in.Source) && cfg.Bool("request.expiryEnabled") {
+				deadline, derr := uc.replyDeadline(ctx, cfg, in.ShopID, now)
+				if derr != nil {
+					return nil, derr
+				}
+				b.ExpiresAt = &deadline
+			}
+			if in.CustomerID != "" {
+				b.CustomerID = &in.CustomerID
+			}
+			if in.Note != "" {
+				b.Note = in.Note
+			}
+			for _, s := range svcsForRes {
+				b.PriceDisplayAmountMinor += s.PriceDisplayAmountMinor
+			}
+
+			err := uc.createBookingFreshCode(ctx, b)
+			if err == nil {
+				_ = uc.appendCreatedEvent(ctx, b, in.Source)
+				if approvalNote != "" {
+					_ = uc.appendApprovalEvent(ctx, b, approvalNote)
+				}
+				if !sellerInitiated(in.Source) {
+					uc.notifyNewBooking(b)
+				}
+				return b, nil
+			}
+			var overlap repointerfaces.ErrBookingOverlap
+			if errors.As(err, &overlap) {
+				lastErr = ErrSlotTaken
+				continue // another chair, then the next provider
+			}
+			if key != "" {
+				// Two identical requests raced: the other one won, so return it.
+				if existing, gerr := uc.bookings.GetBookingByIdempotencyKey(ctx, in.ShopID, key); gerr == nil {
+					return existing, nil
+				}
+			}
+			return nil, err
 		}
-		return nil, err
+	}
+	if errors.Is(lastErr, ErrSlotTaken) {
+		return nil, &SlotTakenError{Alternatives: uc.alternativesAfter(ctx, in.ShopID, in.ServiceIDs, in.ResourceID, in.Start, cfg.Int("slot.alternatives"))}
 	}
 	if lastErr != nil {
 		return nil, lastErr
 	}
 	return nil, ErrNoResource
+}
+
+// checkCustomer applies the customer-side booking rules to self-service
+// bookings. needsApproval is true when the owner must approve whatever the
+// shop's normal setting is; note explains why, for the audit trail.
+func (uc *bookingUseCase) checkCustomer(ctx context.Context, cfg svcbooking.ResolvedConfig, in ucinterfaces.CreateBookingInput, svcs []domain.BookingService, now time.Time) (needsApproval bool, note string, err error) {
+	if sellerInitiated(in.Source) {
+		return false, "", nil
+	}
+	phone := strings.TrimSpace(in.CustomerPhone)
+	if in.CustomerID == "" && phone == "" {
+		return false, "", nil // cannot identify the customer: nothing to check
+	}
+
+	blocked, err := uc.bookings.IsCustomerBlocked(ctx, in.ShopID, in.CustomerID, phone)
+	if err != nil {
+		return false, "", err
+	}
+	if blocked {
+		return false, "", ErrCustomerBlocked
+	}
+
+	location := loc(cfg)
+	local := in.Start.In(location)
+	dayStart := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, location)
+	activeToday, err := uc.bookings.CountCustomerActiveInRange(ctx, in.ShopID, in.CustomerID, phone, dayStart.UTC(), dayStart.AddDate(0, 0, 1).UTC())
+	if err != nil {
+		return false, "", err
+	}
+	if activeToday >= int64(cfg.Int("customer.maxActivePerShopPerDay")) {
+		return false, "", ErrTooManyActive
+	}
+
+	menu := 0
+	for _, s := range svcs {
+		menu += s.MenuDurationMin
+	}
+	if menu < 1 {
+		menu = 1
+	}
+	overlapping, err := uc.bookings.ListCustomerOverlapping(ctx, in.CustomerID, phone, in.Start, in.Start.Add(time.Duration(menu)*time.Minute))
+	if err != nil {
+		return false, "", err
+	}
+	if len(overlapping) > 0 && !in.ConfirmOverlap {
+		return false, "", &CustomerOverlapError{Existing: overlapping}
+	}
+
+	noShows, err := uc.strikeCount(ctx, cfg, in.CustomerID, phone, now)
+	if err != nil {
+		return false, "", err
+	}
+	if noShows >= int64(cfg.Int("customer.noShowsNeedApprovalAt")) && cfg.String("customer.noShowPolicy") == "BLOCK" {
+		return false, "", ErrCustomerBlocked
+	}
+	// With payments off, 3 or more no-shows need the owner's approval; 2 means
+	// no auto-accept and a reminder confirmation. Both land in PENDING.
+	if noShows >= int64(cfg.Int("customer.noShowsNeedConfirmAt")) {
+		return true, fmt.Sprintf("owner approval needed: %d recent no-shows", noShows), nil
+	}
+	return false, "", nil
+}
+
+func (uc *bookingUseCase) appendApprovalEvent(ctx context.Context, b *domain.Booking, note string) error {
+	payload, _ := json.Marshal(map[string]any{"reason": note})
+	return uc.bookings.AppendEvent(ctx, &domain.BookingEvent{
+		BookingID: b.ID,
+		Type:      "APPROVAL_REQUIRED",
+		Actor:     domain.ActorSystem,
+		Payload:   payload,
+	})
 }
 
 func (uc *bookingUseCase) CreateToken(ctx context.Context, shopID, serviceID, customerID, customerName, customerPhone string, source domain.BookingSource) (*domain.Booking, error) {
@@ -434,14 +707,6 @@ func (uc *bookingUseCase) GetByCode(ctx context.Context, code string) (*domain.B
 	return uc.bookings.GetBookingByCode(ctx, code)
 }
 
-// allowedTransitions is the Phase-1 status state machine.
-var allowedTransitions = map[domain.BookingStatus][]domain.BookingStatus{
-	domain.BookingRequested: {domain.BookingConfirmed, domain.BookingDeclined, domain.BookingCancelledByCustomer, domain.BookingCancelledBySeller},
-	domain.BookingConfirmed: {domain.BookingCheckedIn, domain.BookingInService, domain.BookingNoShow, domain.BookingAutoReleased, domain.BookingCancelledByCustomer, domain.BookingCancelledBySeller},
-	domain.BookingCheckedIn: {domain.BookingInService, domain.BookingNoShow, domain.BookingCancelledBySeller},
-	domain.BookingInService: {domain.BookingCompleted, domain.BookingCancelledBySeller},
-}
-
 func (uc *bookingUseCase) Transition(ctx context.Context, bookingID, requireShopID string, to domain.BookingStatus, actor domain.BookingEventActor, reason, note string) (*domain.Booking, error) {
 	b, err := uc.bookings.GetBookingByID(ctx, bookingID)
 	if err != nil {
@@ -453,21 +718,74 @@ func (uc *bookingUseCase) Transition(ctx context.Context, bookingID, requireShop
 	if requireShopID != "" && b.ShopID != requireShopID {
 		return nil, ErrBookingForbidden
 	}
+	if v, ok := expectedVersion(ctx); ok && v != b.Version {
+		return nil, ErrStaleBooking
+	}
+	now := uc.clock.Now()
+	lc := uc.lazy(ctx, b)
+	// A customer cancelling a confirmed booking inside the free-cancellation
+	// window is a late cancellation. Cancelling an unanswered request, or
+	// cancelling early, is not.
+	if to == domain.BookingCancelledByCustomer && actor == domain.ActorCustomer && b.Status == domain.BookingConfirmed {
+		cfg, cerr := lc.get()
+		if cerr != nil {
+			return nil, cerr
+		}
+		if uc.lateCancelWindow(cfg, b, now) {
+			to = domain.BookingCancelledLate
+		}
+	}
 	if !transitionAllowed(b.Status, to) {
 		return nil, ErrInvalidTransition
 	}
+	// Leaving NO_SHOW (undo, or change to completed) is limited in time and
+	// reserved for the owner.
+	strikeRemoved := false
+	if b.Status == domain.BookingNoShow {
+		cfg, cerr := lc.get()
+		if cerr != nil {
+			return nil, cerr
+		}
+		if werr := noShowChangeAllowed(cfg, b, to, actor, now); werr != nil {
+			return nil, werr
+		}
+		strikeRemoved = true
+		b.NoShowAt = nil
+	}
+	// A stopped service needs a reason, so the owner can explain it later.
+	if to == domain.BookingIncomplete && strings.TrimSpace(note) == "" {
+		return nil, fmt.Errorf("%w: a reason is required when a service is stopped midway", ErrInvalidInput)
+	}
+	if svcbooking.IsTerminal(to) {
+		clearProposal(b) // an open offer of a new time ends with the booking
+	}
 
-	now := uc.clock.Now()
+	var autoLate string
 	switch to {
 	case domain.BookingConfirmed:
-		b.ConfirmedAt = &now
+		if b.ConfirmedAt == nil || strikeRemoved {
+			b.ConfirmedAt = &now
+		}
 	case domain.BookingCheckedIn:
 		b.CheckInAt = &now
+		var lerr error
+		if autoLate, lerr = uc.onCheckIn(ctx, lc, b, now); lerr != nil {
+			return nil, lerr
+		}
 	case domain.BookingInService:
+		uc.startEarly(ctx, b, now)
 		b.ActualStart = &now
 	case domain.BookingCompleted:
 		b.ActualEnd = &now
-		uc.learnDuration(ctx, b)
+		// Only the owner's own "Done" teaches the duration stats; an automatic
+		// completion would record the time the owner forgot, not the service.
+		if actor != domain.ActorSystem && b.ActualStart != nil {
+			uc.learnDuration(ctx, b)
+		}
+	case domain.BookingIncomplete:
+		b.ActualEnd = &now
+	case domain.BookingNoShow:
+		b.NoShowAt = &now
 	case domain.BookingAutoReleased:
 		b.AutoReleasedAt = &now
 	}
@@ -475,7 +793,7 @@ func (uc *bookingUseCase) Transition(ctx context.Context, bookingID, requireShop
 	b.Status = to
 
 	note = strings.TrimSpace(note)
-	isCancelLike := to == domain.BookingCancelledBySeller || to == domain.BookingCancelledByCustomer || to == domain.BookingDeclined
+	isCancelLike := to == domain.BookingCancelledBySeller || to == domain.BookingCancelledByCustomer || to == domain.BookingCancelledLate || to == domain.BookingDeclined || to == domain.BookingIncomplete
 	if isCancelLike && note != "" {
 		n := note
 		b.CancelReason = &n
@@ -489,17 +807,58 @@ func (uc *bookingUseCase) Transition(ctx context.Context, bookingID, requireShop
 		Payload:   payload,
 	}
 	if err := uc.bookings.UpdateBookingStatus(ctx, b, event); err != nil {
+		var stale repointerfaces.ErrBookingStale
+		var overlap repointerfaces.ErrBookingOverlap
+		switch {
+		case errors.As(err, &stale):
+			return nil, ErrStaleBooking
+		case errors.As(err, &overlap):
+			// Undoing a no-show re-takes the slot, which may have been given away.
+			return nil, ErrSlotTaken
+		}
 		return nil, err
+	}
+	if strikeRemoved {
+		raw, _ := json.Marshal(map[string]any{"kind": "no_show", "now": to})
+		_ = uc.bookings.AppendEvent(ctx, &domain.BookingEvent{BookingID: b.ID, Type: "STRIKE_REMOVED", Actor: actor, Payload: raw})
+	}
+	// "Shorten" or "serve in full" chosen in the shop's settings applies as
+	// soon as the customer is checked in; failing to apply never undoes the
+	// check-in (the owner can still pick by hand).
+	switch autoLate {
+	case LateShorten:
+		if serr := shortenToFit(b, now); serr == nil {
+			if serr = uc.save(ctx, b, "LATE_SHORTENED", domain.ActorSystem, map[string]any{"minutes": b.PlannedDurationMin}); serr != nil {
+				log.Printf("WARN booking %s: auto-shorten failed: %v", b.ID, serr)
+			}
+		}
+	case LateFull:
+		if serr := uc.serveInFull(ctx, b, now); serr != nil && !errors.Is(serr, ErrNextSlotBusy) && !errors.Is(serr, ErrTimeBlocked) {
+			log.Printf("WARN booking %s: auto serve-in-full failed: %v", b.ID, serr)
+		}
 	}
 
 	// Best-effort notifications (spec §8): scheduled is handled at create; here
 	// we cover confirmed and cancelled. A cancellation's notification includes
 	// the seller's note when one was given, so the customer sees why.
 	switch to {
+	case domain.BookingNoShow:
+		uc.recordStrike(ctx, b, "no_show")
+	case domain.BookingCancelledLate:
+		if cfg, cerr := lc.get(); cerr == nil && cfg.Bool("customer.lateCancelCountsAsStrike") {
+			uc.recordStrike(ctx, b, "late_cancel")
+		}
+	}
+	switch to {
 	case domain.BookingConfirmed:
 		uc.notifyCustomerOutcome(b, "booking_confirmed", "")
+	case domain.BookingExpired:
+		uc.notifyCustomerOutcome(b, "booking_expired", "")
+		uc.notifySeller(b, "booking_expired", "Request expired", "A booking request wasn't answered in time and was released.", "requests")
 	case domain.BookingCancelledByCustomer:
 		uc.notifySeller(b, "booking_cancelled", "Booking cancelled", "A customer cancelled their appointment.", "booked")
+	case domain.BookingCancelledLate:
+		uc.notifySeller(b, "booking_cancelled", "Late cancellation", "A customer cancelled their appointment close to the start time.", "booked")
 	case domain.BookingCancelledBySeller, domain.BookingDeclined:
 		uc.notifyCustomerOutcome(b, "booking_cancelled", note)
 		// Self-ack: confirms the cancel went through, visible on any of the
@@ -867,6 +1226,9 @@ func (uc *bookingUseCase) notifyCustomerOutcome(b *domain.Booking, eventType, re
 		case eventType == "booking_confirmed":
 			title = "Booking confirmed"
 			body = fmt.Sprintf("Your %s%s%s is confirmed.", what, where, when)
+		case bb.Status == domain.BookingExpired:
+			title = "Request not answered"
+			body = fmt.Sprintf("The shop didn't reply in time, so your request for %s%s%s was released.", what, where, when)
 		case bb.Status == domain.BookingDeclined:
 			title = "Booking declined"
 			body = fmt.Sprintf("Your %s%s%s was declined by the shop.", what, where, when)
@@ -876,6 +1238,11 @@ func (uc *bookingUseCase) notifyCustomerOutcome(b *domain.Booking, eventType, re
 		}
 		if reason != "" && eventType != "booking_confirmed" {
 			body += " Reason: " + reason
+		}
+		// When the slot is gone for a reason that is not the customer's, offer
+		// the next free times so they can rebook straight away.
+		if bb.StartAt != nil && (bb.Status == domain.BookingExpired || bb.Status == domain.BookingDeclined || bb.Status == domain.BookingCancelledBySeller) {
+			body += uc.alternativesNote(ctx, &bb)
 		}
 		uc.notifyCustomer(&bb, eventType, title, body)
 	}()
@@ -960,12 +1327,7 @@ func (uc *bookingUseCase) appendCreatedEvent(ctx context.Context, b *domain.Book
 }
 
 func transitionAllowed(from, to domain.BookingStatus) bool {
-	for _, allowed := range allowedTransitions[from] {
-		if allowed == to {
-			return true
-		}
-	}
-	return false
+	return svcbooking.CanTransition(from, to)
 }
 
 // pausedUntilActive reports whether booking.pausedUntil is set to a future time.

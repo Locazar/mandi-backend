@@ -125,6 +125,33 @@ var catalogList = []ConfigKeyDef{
 	{Key: "overbook.nSlots", Type: TypeInt, Default: 10, Min: f(1), Max: f(1000), LevelsAllowed: svcLevels, SellerEditable: false, Description: "N in overbook.extraPerNSlots"},
 	{Key: "cancel.lateCancelMin", Type: TypeDuration, Default: 120, Min: f(0), Max: f(10080), LevelsAllowed: svcLevels, SellerEditable: false, Description: "Cancel inside this window counts against reliability"},
 
+	// ── Booking rules (seller-app/docs booking scenarios and rules) ──────
+	{Key: "payments.enabled", Type: TypeBool, Default: false, LevelsAllowed: shopLevels, SellerEditable: false, Description: "Online payments (deposits, fees, refunds). Off: customers book free and pay at the shop; owner approval, strikes and notifications apply instead"},
+	{Key: "customer.maxActivePerShopPerDay", Type: TypeInt, Default: 2, Min: f(1), Max: f(50), LevelsAllowed: shopLevels, SellerEditable: false, Description: "Max active bookings one customer may hold at a shop on the same day (stops slot hoarding)"},
+	{Key: "customer.noShowWindowDays", Type: TypeInt, Default: 180, Min: f(1), Max: f(3650), LevelsAllowed: shopLevels, SellerEditable: false, Description: "No-shows older than this stop counting (6 months)"},
+	{Key: "customer.noShowsNeedConfirmAt", Type: TypeInt, Default: 2, Min: f(1), Max: f(50), LevelsAllowed: shopLevels, SellerEditable: false, Description: "At this many recent no-shows a booking is never auto-accepted and needs a reminder confirmation"},
+	{Key: "customer.noShowsNeedApprovalAt", Type: TypeInt, Default: 3, Min: f(1), Max: f(50), LevelsAllowed: shopLevels, SellerEditable: true, Description: "At this many recent no-shows the owner must approve (or the customer is refused, see customer.noShowPolicy)"},
+	{Key: "customer.noShowPolicy", Type: TypeEnum, Default: "REQUIRE_APPROVAL", Enum: []string{"REQUIRE_APPROVAL", "BLOCK"}, LevelsAllowed: shopLevels, SellerEditable: true, Description: "What happens to a customer at or over the no-show limit when payments are off"},
+	{Key: "slot.lowPriorityEnabled", Type: TypeBool, Default: true, LevelsAllowed: svcLevels, SellerEditable: false, Description: "Mark starts that leave an unbookable gap as low priority"},
+	{Key: "slot.lowPriorityShowBelow", Type: TypeInt, Default: 3, Min: f(0), Max: f(100), LevelsAllowed: svcLevels, SellerEditable: false, Description: "Show low-priority starts only when fewer normal starts than this remain"},
+	{Key: "slot.alternatives", Type: TypeInt, Default: 3, Min: f(0), Max: f(10), LevelsAllowed: shopLevels, SellerEditable: false, Description: "How many other free times to suggest when a slot was just taken"},
+
+	{Key: "request.replyWindowMin", Type: TypeDuration, Default: 15, Min: f(5), Max: f(60), LevelsAllowed: svcLevels, SellerEditable: true, Description: "Minutes the owner has to answer a request (starts at opening time when it arrives outside working hours)"},
+	{Key: "request.expiryEnabled", Type: TypeBool, Default: false, LevelsAllowed: shopLevels, SellerEditable: true, Description: "Expire unanswered requests after the reply window and release the slot"},
+	{Key: "booking.maxReschedules", Type: TypeInt, Default: 2, Min: f(0), Max: f(5), LevelsAllowed: svcLevels, SellerEditable: true, Description: "How many times a customer may reschedule one booking (0 = not allowed)"},
+	{Key: "reschedule.proposalWindowMin", Type: TypeDuration, Default: 120, Min: f(5), Max: f(1440), LevelsAllowed: shopLevels, SellerEditable: false, Description: "How long a customer has to answer a time the owner proposed"},
+	{Key: "customer.lateCancelCountsAsStrike", Type: TypeBool, Default: false, LevelsAllowed: shopLevels, SellerEditable: true, Description: "A late cancellation adds to the customer's strikes, like a no-show"},
+
+	{Key: "arrival.automationEnabled", Type: TypeBool, Default: false, LevelsAllowed: shopLevels, SellerEditable: true, Description: "Let the system act on late and missing customers: no-show prompts, automatic no-show, automatic completion and overrun messages"},
+	{Key: "late.limitMin", Type: TypeDuration, Default: 15, Min: f(5), Max: f(60), LevelsAllowed: svcLevels, SellerEditable: true, Description: "Minutes after the start with no check-in before the owner is asked to mark a no-show"},
+	{Key: "late.action", Type: TypeEnum, Default: "ASK", Enum: []string{"ASK", "SHORTEN", "FULL"}, LevelsAllowed: svcLevels, SellerEditable: true, Description: "What happens to a customer who arrives past the grace period: ask the owner each time, shorten the service to fit, or serve in full"},
+	{Key: "late.waitMoreMin", Type: TypeDuration, Default: 10, Min: f(1), Max: f(60), LevelsAllowed: shopLevels, SellerEditable: false, Description: "How long \"Wait\" holds off the no-show prompt"},
+	{Key: "noshow.autoAfterHours", Type: TypeInt, Default: 2, Min: f(0), Max: f(24), LevelsAllowed: shopLevels, SellerEditable: true, Description: "Hours after the end time when a booking nobody marked becomes a no-show (0 = off)"},
+	{Key: "noshow.undoWindowMin", Type: TypeDuration, Default: 120, Min: f(0), Max: f(1440), LevelsAllowed: shopLevels, SellerEditable: false, Description: "How long after marking a no-show it can be undone (removes the strike)"},
+	{Key: "noshow.completeWindowHours", Type: TypeInt, Default: 24, Min: f(0), Max: f(168), LevelsAllowed: shopLevels, SellerEditable: false, Description: "How long after a no-show it can still be changed to completed"},
+	{Key: "service.autoCompleteAfterMin", Type: TypeDuration, Default: 30, Min: f(0), Max: f(1440), LevelsAllowed: shopLevels, SellerEditable: true, Description: "Minutes after the planned end when a started service is completed automatically (0 = off)"},
+	{Key: "overrun.notifyAfterMin", Type: TypeDuration, Default: 10, Min: f(0), Max: f(30), LevelsAllowed: shopLevels, SellerEditable: true, Description: "Tell the next customer when the service before them runs this many minutes over (0 = off)"},
+
 	// ── Request mode (seller approval) ───────────────────────────────────
 	{Key: "request.sellerReminderAfterMin", Type: TypeDuration, Default: 10, Min: f(0), Max: f(1440), LevelsAllowed: svcLevels, SellerEditable: false, Description: "Remind seller after this long"},
 	{Key: "request.autoReplyAfterMin", Type: TypeDuration, Default: 20, Min: f(0), Max: f(1440), LevelsAllowed: svcLevels, SellerEditable: false, Description: "Auto-reply busy + alternatives after this long"},

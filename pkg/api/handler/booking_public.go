@@ -44,11 +44,21 @@ func bookingErrStatus(err error) int {
 	switch {
 	case errors.Is(err, usecase.ErrBookingDisabled), errors.Is(err, usecase.ErrBookingPaused):
 		return http.StatusConflict
+	case errors.Is(err, usecase.ErrNoShowWindowClosed), errors.Is(err, usecase.ErrNextSlotBusy),
+		errors.Is(err, usecase.ErrNoNextSlot), errors.Is(err, usecase.ErrNotLate):
+		return http.StatusConflict
+	case errors.Is(err, usecase.ErrRescheduleLimit), errors.Is(err, usecase.ErrRescheduleTooLate),
+		errors.Is(err, usecase.ErrNoProposal), errors.Is(err, usecase.ErrSameTime):
+		return http.StatusConflict
 	case errors.Is(err, usecase.ErrOutsideWindow), errors.Is(err, usecase.ErrTooManyActive),
 		errors.Is(err, usecase.ErrQueueFull), errors.Is(err, usecase.ErrInvalidTransition):
 		return http.StatusBadRequest
-	case errors.Is(err, usecase.ErrSlotTaken):
+	case errors.Is(err, usecase.ErrSlotTaken), errors.Is(err, usecase.ErrTimeBlocked),
+		errors.Is(err, usecase.ErrBlockHasBookings), errors.Is(err, usecase.ErrCustomerOverlap),
+		errors.Is(err, usecase.ErrStaleBooking):
 		return http.StatusConflict
+	case errors.Is(err, usecase.ErrCustomerBlocked):
+		return http.StatusForbidden
 	case errors.Is(err, usecase.ErrNoResource):
 		return http.StatusConflict
 	case errors.Is(err, usecase.ErrBookingForbidden):
@@ -228,9 +238,36 @@ type createBookingRequest struct {
 	Name       string   `json:"name"`
 	Phone      string   `json:"phone"`
 	Note       string   `json:"note"`
+	// ConfirmOverlap is the customer's yes to a time that overlaps another
+	// booking of theirs (after the first attempt answered 409 with a warning).
+	ConfirmOverlap bool `json:"confirm_overlap"`
 }
 
-// CreateBooking creates a SLOT booking.
+// bookingErrData is the extra payload some booking errors carry: the next free
+// times after "slot just taken", or the customer's own clashing bookings.
+func bookingErrData(err error) any {
+	var taken *usecase.SlotTakenError
+	if errors.As(err, &taken) {
+		return gin.H{"alternatives": taken.Alternatives}
+	}
+	var overlap *usecase.CustomerOverlapError
+	if errors.As(err, &overlap) {
+		type clash struct {
+			ShopID string     `json:"shop_id"`
+			Start  *time.Time `json:"start"`
+			End    *time.Time `json:"end"`
+		}
+		out := make([]clash, 0, len(overlap.Existing))
+		for _, b := range overlap.Existing {
+			out = append(out, clash{ShopID: b.ShopID, Start: b.StartAt, End: b.EndAt})
+		}
+		return gin.H{"overlapping": out, "can_confirm": true}
+	}
+	return nil
+}
+
+// CreateBooking creates a SLOT booking. An Idempotency-Key header makes a
+// retried request return the first booking instead of creating another.
 func (h *BookingPublicHandler) CreateBooking(c *gin.Context) {
 	var req createBookingRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -252,10 +289,13 @@ func (h *BookingPublicHandler) CreateBooking(c *gin.Context) {
 		CustomerPhone: req.Phone,
 		Source:        domain.BookingSourceWeb,
 		Note:          req.Note,
+
+		IdempotencyKey: c.GetHeader("Idempotency-Key"),
+		ConfirmOverlap: req.ConfirmOverlap,
 	}
 	b, err := h.booking.CreateBooking(c.Request.Context(), in)
 	if err != nil {
-		response.ErrorResponse(c, bookingErrStatus(err), "Failed to create booking", err, nil)
+		response.ErrorResponse(c, bookingErrStatus(err), "Failed to create booking", err, bookingErrData(err))
 		return
 	}
 	response.SuccessResponse(c, http.StatusCreated, "Booking created", b)
@@ -353,4 +393,67 @@ func (h *BookingPublicHandler) RegisterWebPush(c *gin.Context) {
 		return
 	}
 	response.SuccessResponse(c, http.StatusOK, "Registered for booking notifications")
+}
+
+type rescheduleRequest struct {
+	Start string `json:"start" binding:"required"` // RFC3339
+}
+
+// RescheduleByCode moves the customer's own booking to a new time.
+func (h *BookingPublicHandler) RescheduleByCode(c *gin.Context) {
+	var req rescheduleRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.ErrorResponse(c, http.StatusBadRequest, "Validation failed", err, nil)
+		return
+	}
+	start, err := time.Parse(time.RFC3339, req.Start)
+	if err != nil {
+		response.ErrorResponse(c, http.StatusBadRequest, "Invalid start time (RFC3339)", err, nil)
+		return
+	}
+	b, err := h.booking.RescheduleByCode(c.Request.Context(), c.Param("code"), start.UTC())
+	if err != nil {
+		response.ErrorResponse(c, bookingErrStatus(err), "Failed to reschedule booking", err, bookingErrData(err))
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "Booking rescheduled", b)
+}
+
+// AcceptProposal accepts the new time the shop offered.
+func (h *BookingPublicHandler) AcceptProposal(c *gin.Context) {
+	b, err := h.booking.AcceptProposal(c.Request.Context(), c.Param("code"))
+	if err != nil {
+		response.ErrorResponse(c, bookingErrStatus(err), "Failed to accept the new time", err, bookingErrData(err))
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "New time accepted", b)
+}
+
+// DeclineProposal turns down the new time the shop offered.
+func (h *BookingPublicHandler) DeclineProposal(c *gin.Context) {
+	b, err := h.booking.DeclineProposal(c.Request.Context(), c.Param("code"))
+	if err != nil {
+		response.ErrorResponse(c, bookingErrStatus(err), "Failed to decline the new time", err, nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "New time declined", b)
+}
+
+type runningLateRequest struct {
+	Minutes int `json:"minutes" binding:"required"`
+}
+
+// ReportRunningLate lets the customer tell the shop they will be late.
+func (h *BookingPublicHandler) ReportRunningLate(c *gin.Context) {
+	var req runningLateRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.ErrorResponse(c, http.StatusBadRequest, "Validation failed", err, nil)
+		return
+	}
+	b, err := h.booking.ReportRunningLate(c.Request.Context(), c.Param("code"), req.Minutes)
+	if err != nil {
+		response.ErrorResponse(c, bookingErrStatus(err), "Failed to tell the shop", err, nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "The shop has been told", b)
 }

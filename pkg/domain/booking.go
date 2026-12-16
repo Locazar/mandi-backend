@@ -47,6 +47,13 @@ const (
 	BookingNoShow              BookingStatus = "NO_SHOW"
 	BookingAutoReleased        BookingStatus = "AUTO_RELEASED"
 	BookingDeclined            BookingStatus = "DECLINED"
+	// Statuses added for the booking-rules engine. Wire names of the older
+	// statuses are unchanged: REQUESTED is the doc's PENDING and
+	// CANCELLED_BY_SELLER is its CANCELLED_BY_BUSINESS.
+	BookingExpired       BookingStatus = "EXPIRED"        // no owner reply within the reply window
+	BookingWaiting       BookingStatus = "WAITING"        // walk-in in the queue
+	BookingIncomplete    BookingStatus = "INCOMPLETE"     // service stopped midway
+	BookingCancelledLate BookingStatus = "CANCELLED_LATE" // customer cancelled inside the free-cancellation window
 )
 
 // IsActive reports whether a status occupies the resource/time slot (i.e. counts
@@ -284,6 +291,31 @@ type Booking struct {
 	// (or customer's) stated reason. Kept separate from Note (the customer's
 	// own note at booking time) so neither overwrites the other.
 	CancelReason            *string        `json:"cancel_reason" gorm:"column:cancel_reason"`
+	// Version is bumped on every status write. Updates carry the version they
+	// read, so a stale writer is rejected instead of overwriting a newer change.
+	Version int `json:"version" gorm:"column:version"`
+	// IdempotencyKey de-duplicates retried create requests (unique per shop).
+	IdempotencyKey *string `json:"-" gorm:"column:idempotency_key"`
+	// EquipmentID is the shared chair/machine reserved alongside the provider.
+	EquipmentID *string `json:"equipment_id" gorm:"column:equipment_id;type:varchar(32)"`
+	// ExpiresAt is when an unanswered request lapses (request mode).
+	ExpiresAt           *time.Time `json:"expires_at" gorm:"column:expires_at"`
+	ConfirmedByCustomer bool       `json:"confirmed_by_customer" gorm:"column:confirmed_by_customer"`
+	AtRisk              bool       `json:"at_risk" gorm:"column:at_risk"`
+	LateMinutes         int        `json:"late_minutes" gorm:"column:late_minutes"`
+	RescheduleCount     int        `json:"reschedule_count" gorm:"column:reschedule_count"`
+	// Arrival handling (see migration 000070).
+	RunningLateMin   *int       `json:"running_late_min" gorm:"column:running_late_min"`
+	RunningLateAt    *time.Time `json:"running_late_at" gorm:"column:running_late_at"`
+	LateDecision     *string    `json:"late_decision" gorm:"column:late_decision"`
+	NoShowAt         *time.Time `json:"no_show_at" gorm:"column:no_show_at"`
+	ArrivalPromptAt  *time.Time `json:"-" gorm:"column:arrival_prompt_at"`
+	WaitUntil        *time.Time `json:"-" gorm:"column:wait_until"`
+	EndPromptAt      *time.Time `json:"-" gorm:"column:end_prompt_at"`
+	// An owner-proposed new time waits here until the customer answers.
+	ProposedStartAt   *time.Time `json:"proposed_start_at" gorm:"column:proposed_start_at"`
+	ProposedEndAt     *time.Time `json:"proposed_end_at" gorm:"column:proposed_end_at"`
+	ProposalExpiresAt *time.Time `json:"proposal_expires_at" gorm:"column:proposal_expires_at"`
 	CreatedAt               time.Time      `json:"created_at" gorm:"column:created_at;autoCreateTime"`
 	UpdatedAt               time.Time      `json:"updated_at" gorm:"column:updated_at;autoUpdateTime"`
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/lib/pq"
 	"github.com/rohit221990/mandi-backend/pkg/domain"
 )
 
@@ -68,6 +69,10 @@ type BookingServiceRepository interface {
 	// (from shop_departments) — the candidate list for the per-sub-category
 	// appointment toggle.
 	ListShopSubCategories(ctx context.Context, shopID string) ([]domain.SubCategoryLite, error)
+
+	// Provider price overrides. GetProviderPrice returns (nil, nil) when none.
+	GetProviderPrice(ctx context.Context, resourceID, serviceID string) (*domain.ProviderPrice, error)
+	UpsertProviderPrice(ctx context.Context, p *domain.ProviderPrice) error
 }
 
 // ErrBookingOverlap is returned by CreateBooking when the double-booking
@@ -85,6 +90,13 @@ type ErrBookingDuplicate struct{ Err error }
 func (e ErrBookingDuplicate) Error() string { return "duplicate booking key" }
 func (e ErrBookingDuplicate) Unwrap() error { return e.Err }
 
+// ErrBookingStale is returned by UpdateBookingStatus when the booking changed
+// after it was read (its version moved on). The caller reloads and retries or
+// reports the conflict; it must never overwrite the newer change.
+type ErrBookingStale struct{}
+
+func (ErrBookingStale) Error() string { return "booking was changed by someone else" }
+
 // BookingRepository manages booking records, their audit events and queue state.
 type BookingRepository interface {
 	// CreateBooking inserts a booking. If the resource/time overlaps an existing
@@ -95,7 +107,9 @@ type BookingRepository interface {
 	ListBookingsByShopDate(ctx context.Context, shopID string, from, to time.Time) ([]domain.Booking, error)
 	ListActiveByResource(ctx context.Context, resourceID string, from, to time.Time) ([]domain.Booking, error)
 	// UpdateBookingStatus transitions status and sets the matching timestamp
-	// column(s); it writes an audit event in the same transaction.
+	// column(s); it writes an audit event in the same transaction. The write
+	// only succeeds if the booking still has the Version it was read with
+	// (else ErrBookingStale); on success b.Version is incremented.
 	UpdateBookingStatus(ctx context.Context, b *domain.Booking, event *domain.BookingEvent) error
 	CountActiveForCustomer(ctx context.Context, shopID, customerID string) (int64, error)
 	NextTokenNumber(ctx context.Context, shopID string, queueDate time.Time) (int, error)
@@ -116,4 +130,66 @@ type BookingRepository interface {
 	GetFeedback(ctx context.Context, bookingID string) (*domain.BookingFeedback, error)
 	// CreateFeedback returns ErrBookingDuplicate if feedback already exists.
 	CreateFeedback(ctx context.Context, f *domain.BookingFeedback) error
+
+	// Blocked time. ListBlocks returns the shop's blocks overlapping
+	// [from, to); with a resourceID only whole-shop blocks and that provider's
+	// are returned. CountActiveBookingsOverlapping counts requested/confirmed/
+	// checked-in/in-service bookings overlapping [from, to).
+	CreateBlock(ctx context.Context, b *domain.BookingBlock) error
+	DeleteBlock(ctx context.Context, shopID, blockID string) (bool, error)
+	ListBlocks(ctx context.Context, shopID, resourceID string, from, to time.Time) ([]domain.BookingBlock, error)
+	CountActiveBookingsOverlapping(ctx context.Context, shopID string, from, to time.Time) (int64, error)
+
+	// CustomerVisitHistory summarises a customer's other bookings at a shop
+	// (matched by customer id or phone; excluding excludeBookingID): how many
+	// were completed, when the earliest was made, and the most recent
+	// completed ones. An unidentifiable customer yields an empty summary.
+	CustomerVisitHistory(ctx context.Context, shopID string, customerID *string, phone, excludeBookingID string, limit int) (*CustomerVisitStats, error)
+
+	// Booking rules. Customers are matched by account id and/or phone so
+	// guests are covered. GetBookingByIdempotencyKey returns
+	// gorm.ErrRecordNotFound when no booking used the key.
+	GetBookingByIdempotencyKey(ctx context.Context, shopID, key string) (*domain.Booking, error)
+	IsCustomerBlocked(ctx context.Context, shopID, customerID, phone string) (bool, error)
+	CountCustomerNoShows(ctx context.Context, customerID, phone string, since time.Time) (int64, error)
+	CountCustomerActiveInRange(ctx context.Context, shopID, customerID, phone string, from, to time.Time) (int64, error)
+	ListCustomerOverlapping(ctx context.Context, customerID, phone string, from, to time.Time) ([]domain.Booking, error)
+	ListActiveByEquipment(ctx context.Context, equipmentID string, from, to time.Time) ([]domain.Booking, error)
+	CountActiveByResourceInRange(ctx context.Context, resourceIDs []string, from, to time.Time) (map[string]int, error)
+	CreateBlockedCustomer(ctx context.Context, c *domain.BlockedCustomer) error
+	DeleteBlockedCustomer(ctx context.Context, shopID, id string) (bool, error)
+	ListBlockedCustomers(ctx context.Context, shopID string) ([]domain.BlockedCustomer, error)
+
+	// Request lifecycle. ListExpiredRequests / ListLapsedProposals feed the
+	// sweep; both are bounded by limit.
+	ListExpiredRequests(ctx context.Context, now time.Time, limit int) ([]domain.Booking, error)
+	ListLapsedProposals(ctx context.Context, now time.Time, limit int) ([]domain.Booking, error)
+	CountCustomerLateCancels(ctx context.Context, customerID, phone string, since time.Time) (int64, error)
+	// ListOpenPastStart returns bookings that should have started by now but
+	// are still open (confirmed, checked in or in service), starting no earlier
+	// than since — the arrival sweep's working set, oldest first.
+	ListOpenPastStart(ctx context.Context, now, since time.Time, limit int) ([]domain.Booking, error)
+	ShopRequestOutcomes(ctx context.Context, shopID string, since time.Time) (*RequestOutcomes, error)
+}
+
+// RequestOutcomes is how a shop's requests (those with a reply deadline) ended.
+type RequestOutcomes struct {
+	Answered int64 // accepted, declined, cancelled, completed … anything but lapsed
+	Expired  int64 // lapsed with no reply
+	Waiting  int64 // still open
+}
+
+// CustomerVisitStats is the raw history CustomerVisitHistory returns.
+type CustomerVisitStats struct {
+	Completed int64
+	FirstSeen *time.Time
+	Recent    []PastVisitRow
+}
+
+// PastVisitRow is one completed booking in a customer's history.
+type PastVisitRow struct {
+	BookingID  string         `gorm:"column:booking_id"`
+	ServiceIDs pq.StringArray `gorm:"column:service_ids;type:varchar(32)[]"`
+	At         time.Time      `gorm:"column:at"`
+	PriceMinor int64          `gorm:"column:price_minor"`
 }

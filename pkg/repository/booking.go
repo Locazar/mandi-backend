@@ -338,7 +338,10 @@ func (r *bookingRepository) ListActiveByResource(ctx context.Context, resourceID
 
 func (r *bookingRepository) UpdateBookingStatus(ctx context.Context, b *domain.Booking, event *domain.BookingEvent) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Save(b).Error; err != nil {
+		if err := updateVersioned(tx, b); err != nil {
+			if pgCode(err) == "23P01" { // rescheduled into a taken slot
+				return repointerfaces.ErrBookingOverlap{Err: err}
+			}
 			return err
 		}
 		if event != nil {
@@ -346,6 +349,7 @@ func (r *bookingRepository) UpdateBookingStatus(ctx context.Context, b *domain.B
 				event.ID = domain.NewID(domain.PrefixBookingEvent)
 			}
 			if err := tx.Create(event).Error; err != nil {
+				b.Version--
 				return err
 			}
 		}

@@ -43,3 +43,17 @@ type BookingFeedback struct {
 }
 
 func (BookingFeedback) TableName() string { return "booking_feedback" }
+
+// BookingBlock is time the seller has taken off the calendar: nothing can be
+// booked inside it. ResourceID nil blocks the whole shop.
+type BookingBlock struct {
+	ID         string    `json:"id" gorm:"primaryKey;type:varchar(32)"`
+	ShopID     string    `json:"shop_id" gorm:"column:shop_id;type:varchar(32);index"`
+	ResourceID *string   `json:"resource_id" gorm:"column:resource_id;type:varchar(32)"`
+	StartAt    time.Time `json:"start_at" gorm:"column:start_at"`
+	EndAt      time.Time `json:"end_at" gorm:"column:end_at"`
+	Reason     string    `json:"reason" gorm:"column:reason"`
+	CreatedAt  time.Time `json:"created_at" gorm:"column:created_at;autoCreateTime"`
+}
+
+func (BookingBlock) TableName() string { return "booking_blocks" }
