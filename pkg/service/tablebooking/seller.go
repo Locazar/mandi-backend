@@ -184,9 +184,16 @@ func (s *Service) MyBookings(ctx context.Context, customerID, which string) ([]B
 		ORDER BY `+startsAtSQL+` `+order+` LIMIT 100`, customerID, s.now().Add(-2*time.Hour)).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
+	ids := make([]int64, 0, len(rows))
+	for _, r := range rows {
+		ids = append(ids, r.ID)
+	}
+	reviewed := s.reviewedSet(ctx, ids)
 	out := make([]Booking, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, r.booking())
+		b := r.booking()
+		b.Reviewed = reviewed[r.ID]
+		out = append(out, b)
 	}
 	return out, nil
 }

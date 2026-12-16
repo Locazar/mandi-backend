@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"github.com/rohit221990/mandi-backend/pkg/api/handler/request"
 	"github.com/rohit221990/mandi-backend/pkg/service/tablebooking"
 	"log"
 	"net/http"
@@ -133,7 +134,11 @@ func main() {
 	// minutes, guests who never arrive become no-shows, and the next 30 days of
 	// slots are generated. Every step re-checks state inside its own
 	// transaction, so running twice (or on two replicas) changes nothing.
-	go runTableBookingTicker(nudgeCtx, tablebooking.New(dbConn))
+	var tableNotifier tablebooking.Notifier
+	if initErr == nil {
+		tableNotifier = tablePushNotifier{uc: notifUC}
+	}
+	go runTableBookingTicker(nudgeCtx, tablebooking.New(dbConn), tableNotifier)
 
 	// Booking requests nobody answered in time, and offered times nobody
 	// answered, lapse here. ExpireRequests only acts on shops that turned
@@ -608,7 +613,19 @@ func runShopVisitDigestScheduler(ctx context.Context, d *usecase.ShopVisitDigest
 // runTableBookingTicker runs the table booking sweeps until ctx is cancelled:
 // expiries and no-shows every minute, slot generation and the capacity
 // reconciliation hourly. A panic in one tick is logged and the ticker carries on.
-func runTableBookingTicker(ctx context.Context, svc *tablebooking.Service) {
+// tablePushNotifier sends table booking pushes through the existing FCM path.
+type tablePushNotifier struct {
+	uc usecaseinterfaces.NotificationUseCase
+}
+
+func (n tablePushNotifier) Push(ctx context.Context, ownerID, ownerType, title, body string, data map[string]string) (bool, error) {
+	return n.uc.SendPushNotification(ctx, request.SendPushRequest{
+		OwnerID: ownerID, OwnerType: ownerType, Title: title, Body: body,
+		Data: data, EventType: "table_booking",
+	})
+}
+
+func runTableBookingTicker(ctx context.Context, svc *tablebooking.Service, notifier tablebooking.Notifier) {
 	safe := func(name string, f func()) {
 		defer func() {
 			if r := recover(); r != nil {
@@ -628,6 +645,7 @@ func runTableBookingTicker(ctx context.Context, svc *tablebooking.Service) {
 			return
 		case <-minute.C:
 			safe("minute", func() { svc.RunMinute(ctx) })
+			safe("notify", func() { svc.RunNotify(ctx, notifier) })
 		case <-hour.C:
 			safe("daily", func() { svc.RunDaily(ctx) })
 		}

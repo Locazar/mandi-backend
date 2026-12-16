@@ -134,6 +134,8 @@ type Booking struct {
 	Source         string    `json:"source"`
 	LateCancel     bool      `json:"late_cancel"`
 	CreatedAt      time.Time `json:"created_at"`
+	// Reviewed is set on a customer's own list: they already reviewed this visit.
+	Reviewed bool `json:"reviewed,omitempty"`
 	// Seller-view extras.
 	NoShowFlag bool `json:"no_show_flag,omitempty"`
 }

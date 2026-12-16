@@ -18,12 +18,14 @@ func TableBookingRoutes(api *gin.RouterGroup, mw middleware.Middleware, h *handl
 		tb.GET("/shops/:shop_id/config", h.Config)
 		tb.GET("/shops/:shop_id/availability", h.Availability)
 		tb.GET("/shops/:shop_id/dates", h.OpenDates)
+		tb.GET("/shops/:shop_id/reviews", h.ShopReviews)
 
 		auth := tb.Group("", mw.AuthenticateUser())
 		auth.POST("/bookings", h.Create)
 		auth.GET("/me/bookings", h.MyBookings)
 		auth.PATCH("/bookings/:id", h.Modify)
 		auth.POST("/bookings/:id/cancel", h.Cancel)
+		auth.POST("/bookings/:id/review", h.CreateReview)
 	}
 
 	// Seller (restaurant owner). The shop comes from the signed-in seller.
@@ -40,6 +42,8 @@ func TableBookingRoutes(api *gin.RouterGroup, mw middleware.Middleware, h *handl
 		sel.POST("/walk-ins", h.SellerWalkIn)
 		sel.POST("/overrides", h.SellerOverride)
 		sel.GET("/reports", h.SellerReport)
+		sel.GET("/reviews", h.SellerReviews)
+		sel.POST("/reviews/:id/reply", h.SellerReplyReview)
 	}
 }
 

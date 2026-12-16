@@ -39,10 +39,15 @@ func tbRouter(t *testing.T) (*gin.Engine, *gorm.DB, string, int64) {
 	}
 	down, _ := os.ReadFile("../../db/migrations/000075_table_booking.down.sql")
 	up, _ := os.ReadFile("../../db/migrations/000075_table_booking.up.sql")
+	down77, _ := os.ReadFile("../../db/migrations/000077_table_booking_reviews.down.sql")
+	up77, _ := os.ReadFile("../../db/migrations/000077_table_booking_reviews.up.sql")
 	db.Exec(`CREATE TABLE IF NOT EXISTS shop_details (id varchar(32) primary key, shop_name text, city text)`)
+	db.Exec(string(down77))
 	db.Exec(string(down))
-	if err := db.Exec(string(up)).Error; err != nil {
-		t.Fatal(err)
+	for _, m := range [][]byte{up, up77} {
+		if err := db.Exec(string(m)).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 	svc := tablebooking.New(db)
 	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
@@ -62,6 +67,10 @@ func tbRouter(t *testing.T) (*gin.Engine, *gorm.DB, string, int64) {
 	r.POST("/cancel/:id", as("cust1"), h.Cancel)
 	r.GET("/seller/bookings", as("owner"), h.SellerBookings)
 	r.POST("/seller/b/:id/:action", as("owner"), h.SellerAction)
+	r.POST("/review/:id", as("cust1"), h.CreateReview)
+	r.POST("/review-other/:id", as("cust2"), h.CreateReview)
+	r.GET("/reviews/:shop_id", h.ShopReviews)
+	r.POST("/seller/reply/:id", as("owner"), h.SellerReplyReview)
 	r.PUT("/seller/templates", as("owner"), h.SellerPutTemplates)
 	return r, db, shop, slot
 }
@@ -149,5 +158,29 @@ func TestTableBookingHTTP_Flow(t *testing.T) {
 	// Customer cancel of a stranger's booking is a 404, not a leak.
 	if code, _ := call(r, "POST", "/cancel/999999", nil, nil); code != 404 {
 		t.Fatalf("cancel unknown = %d", code)
+	}
+
+	// Reviews: the guest reviews the finished visit; others cannot; the shop replies.
+	if code, res := call(r, "POST", "/review-other/"+id, map[string]any{"rating": 5}, nil); code != 404 {
+		t.Fatalf("stranger review = %d %v", code, res)
+	}
+	if code, res := call(r, "POST", "/review/"+id, map[string]any{"rating": 9}, nil); code != 400 {
+		t.Fatalf("bad rating = %d %v", code, res)
+	}
+	code, rv := call(r, "POST", "/review/"+id, map[string]any{"rating": 5, "comment": "Wonderful evening"}, nil)
+	if code != 200 {
+		t.Fatalf("review = %d %v", code, rv)
+	}
+	if code, res := call(r, "POST", "/review/"+id, map[string]any{"rating": 3}, nil); code != 409 {
+		t.Fatalf("second review = %d %v", code, res)
+	}
+	code, pub := call(r, "GET", "/reviews/"+shop, nil, nil)
+	pd := pub["data"].(map[string]any)
+	if code != 200 || pd["summary"].(map[string]any)["count"].(float64) != 1 || len(pd["reviews"].([]any)) != 1 {
+		t.Fatalf("public reviews = %d %v", code, pub)
+	}
+	rid := fmt.Sprint(int64(rv["data"].(map[string]any)["id"].(float64)))
+	if code, res := call(r, "POST", "/seller/reply/"+rid, map[string]any{"reply": "Thank you, Asha!"}, nil); code != 200 {
+		t.Fatalf("reply = %d %v", code, res)
 	}
 }

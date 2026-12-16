@@ -53,9 +53,9 @@ Admin (`/admin/table-booking`, needs `canManageSettings`): `GET shops`, `PUT sho
 
 ## Deploy order
 
-1. Apply migration `000075_table_booking` (new tables only).
+1. Apply migrations `000075_table_booking` (new tables) `000076_table_booking_notifications` (one new column on `table_bookings`, one new table) and `000077_table_booking_reviews` (new table).
 2. Deploy backend. Nothing is visible until a shop is enabled.
-3. Enable a shop: `PUT /api/admin/table-booking/shops/<shop_id>/access {"allowed":true}`.
+3. Enable a shop in the admin portal (Configuration → Table Booking), or `PUT /api/admin/table-booking/shops/<shop_id>/access {"allowed":true}`.
 4. Release the seller app and customer web app.
 
 ## Tests
@@ -66,8 +66,28 @@ throwaway Postgres: 50 parallel requests on capacity 10 / party 2 → exactly 5 
 on every exit; expiry, no-show, grace, late-cancel, modify (new before old), overrides, generation
 idempotency, reconcile drift, masking, no-show flag, HTTP flow and error format.
 
+## Notifications (push)
+
+`notify.go` drains `table_outbox_events` each minute through the existing FCM path (`SendPushNotification`):
+new request / new booking / change / cancel → restaurant; confirmed / declined / expired / cancelled by the
+restaurant → customer. Walk-ins and phone bookings notify nobody. A failed send is retried on the next tick, up
+to 5 attempts, then dropped (at-least-once). A customer gets one reminder when a booking made at least 3 hours
+ahead is within 2 hours; each restaurant gets one "Today's tables" summary from 9:00 local time. Reminders and
+summaries are claimed with a conditional write, so a restart or second replica never repeats them.
+WhatsApp/SMS are not wired: the WhatsApp service stays standalone and is not called from here.
+
+Seller pushes carry `route=/table-bookings?date=<booking day>`; the seller app opens the Today screen on that day.
+
+## Reviews
+
+A guest reviews a COMPLETED booking once, within 30 days (`POST /table-booking/bookings/:id/review`, rating 1–5,
+comment ≤ 1000 chars). Public `GET /table-booking/shops/:shop_id/reviews` returns the average, count, per-star
+breakdown and reviews (names shortened to "Asha K."). The restaurant lists its reviews and sets or edits one reply
+(≤ 500 chars): `GET /seller/table-booking/reviews`, `POST /seller/table-booking/reviews/:id/reply`.
+`GET /table-booking/me/bookings` marks `reviewed` so the web shows "Rate your visit" only once.
+No moderation or report flow yet.
+
 ## Not built yet (from the original brief)
 
-Notifications consumer for the outbox (WhatsApp/push/SMS, reminders, 9:00 summary, reply webhook), reviews,
-admin-portal screen for the switch, staff invites/roles, media upload, restaurant search filters
+WhatsApp/SMS channels and the reply webhook, review moderation, staff invites/roles, media upload, restaurant search filters
 (cuisine, veg, cost), account deletion (DPDP), rate limits, load-test script, seeded demo data.

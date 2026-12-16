@@ -29,13 +29,23 @@ func testDB(t *testing.T) *gorm.DB {
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(120)
 	down, _ := os.ReadFile("../../db/migrations/000075_table_booking.down.sql")
+	down76, _ := os.ReadFile("../../db/migrations/000076_table_booking_notifications.down.sql")
+	up76, err76 := os.ReadFile("../../db/migrations/000076_table_booking_notifications.up.sql")
+	if err76 != nil {
+		t.Fatal(err76)
+	}
+	down77, _ := os.ReadFile("../../db/migrations/000077_table_booking_reviews.down.sql")
+	up77, err77 := os.ReadFile("../../db/migrations/000077_table_booking_reviews.up.sql")
+	if err77 != nil {
+		t.Fatal(err77)
+	}
 	up, err := os.ReadFile("../../db/migrations/000075_table_booking.up.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, q := range []string{
 		`CREATE TABLE IF NOT EXISTS shop_details (id varchar(32) primary key, shop_name text, city text)`,
-		string(down), string(up),
+		string(down77), string(down76), string(down), string(up), string(up76), string(up77),
 	} {
 		if err := db.Exec(q).Error; err != nil {
 			t.Fatalf("%v", err)

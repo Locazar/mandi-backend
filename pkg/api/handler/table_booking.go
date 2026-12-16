@@ -517,3 +517,84 @@ func (h *TableBookingHandler) AdminSetAccess(c *gin.Context) {
 	}
 	tbOK(c, gin.H{"shop_id": c.Param("shop_id"), "allowed": in.Allowed})
 }
+
+// ── Reviews ─────────────────────────────────────────────────────────────────
+
+// CreateReview records the signed-in customer's review of a completed booking.
+func (h *TableBookingHandler) CreateReview(c *gin.Context) {
+	id, ok := bookingID(c)
+	if !ok {
+		return
+	}
+	var in struct {
+		Rating  int    `json:"rating"`
+		Comment string `json:"comment"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil {
+		tbBad(c, tablebooking.CodeInvalidInput, "Invalid request")
+		return
+	}
+	r, err := h.svc.CreateReview(c.Request.Context(), id, c.GetString("userId"), in.Rating, in.Comment)
+	if err != nil {
+		tbFail(c, err)
+		return
+	}
+	tbOK(c, r)
+}
+
+func reviewPaging(c *gin.Context) (int, int) {
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
+	return limit, offset
+}
+
+// ShopReviews is public: the rating summary and the reviews of a restaurant.
+func (h *TableBookingHandler) ShopReviews(c *gin.Context) {
+	limit, offset := reviewPaging(c)
+	sum, list, err := h.svc.ShopReviews(c.Request.Context(), c.Param("shop_id"), limit, offset)
+	if err != nil {
+		tbFail(c, err)
+		return
+	}
+	tbOK(c, gin.H{"summary": sum, "reviews": list})
+}
+
+// SellerReviews lists the reviews of the seller's own restaurant.
+func (h *TableBookingHandler) SellerReviews(c *gin.Context) {
+	shop, ok := h.sellerAllowed(c)
+	if !ok {
+		return
+	}
+	limit, offset := reviewPaging(c)
+	sum, list, err := h.svc.ShopReviews(c.Request.Context(), shop, limit, offset)
+	if err != nil {
+		tbFail(c, err)
+		return
+	}
+	tbOK(c, gin.H{"summary": sum, "reviews": list})
+}
+
+// SellerReplyReview sets the restaurant's reply to one of its reviews.
+func (h *TableBookingHandler) SellerReplyReview(c *gin.Context) {
+	shop, ok := h.sellerAllowed(c)
+	if !ok {
+		return
+	}
+	id, ok := bookingID(c)
+	if !ok {
+		return
+	}
+	var in struct {
+		Reply string `json:"reply"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil {
+		tbBad(c, tablebooking.CodeInvalidInput, "Invalid request")
+		return
+	}
+	r, err := h.svc.ReplyToReview(c.Request.Context(), id, shop, in.Reply)
+	if err != nil {
+		tbFail(c, err)
+		return
+	}
+	tbOK(c, r)
+}
