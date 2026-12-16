@@ -348,6 +348,13 @@ func (h *BookingPublicHandler) CreateBooking(c *gin.Context) {
 		response.ErrorResponse(c, http.StatusBadRequest, "Invalid start time (RFC3339)", err, nil)
 		return
 	}
+	// A customer booking online must give a name and a real mobile number.
+	name, phone, cerr := cleanContact(req.Name, req.Phone)
+	if cerr != nil {
+		response.ErrorResponse(c, http.StatusBadRequest, cerr.Error(), cerr, nil)
+		return
+	}
+	req.Name, req.Phone = name, phone
 	in := interfaces.CreateBookingInput{
 		ShopID:        req.ShopID,
 		ServiceIDs:    req.ServiceIDs,
@@ -384,8 +391,13 @@ func (h *BookingPublicHandler) CreateToken(c *gin.Context) {
 		response.ErrorResponse(c, http.StatusBadRequest, "Validation failed", err, nil)
 		return
 	}
+	name, phone, cerr := cleanContact(req.Name, req.Phone)
+	if cerr != nil {
+		response.ErrorResponse(c, http.StatusBadRequest, cerr.Error(), cerr, nil)
+		return
+	}
 	b, err := h.booking.CreateToken(c.Request.Context(), req.ShopID, req.ServiceID,
-		c.GetString("userId"), req.Name, req.Phone, domain.BookingSourceWeb)
+		c.GetString("userId"), name, phone, domain.BookingSourceWeb)
 	if err != nil {
 		response.ErrorResponse(c, bookingErrStatus(err), "Failed to get token", err, nil)
 		return

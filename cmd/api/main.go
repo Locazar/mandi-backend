@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"github.com/rohit221990/mandi-backend/pkg/service/tablebooking"
 	"log"
 	"net/http"
 	"os"
@@ -127,6 +128,12 @@ func main() {
 	if cfg.EnquiryAvailabilityTimeoutMin > 0 {
 		go runAvailabilityTimeoutTicker(nudgeCtx, time.Duration(cfg.EnquiryAvailabilityTimeoutMin)*time.Minute)
 	}
+
+	// Restaurant table booking: unanswered manual bookings expire after 10
+	// minutes, guests who never arrive become no-shows, and the next 30 days of
+	// slots are generated. Every step re-checks state inside its own
+	// transaction, so running twice (or on two replicas) changes nothing.
+	go runTableBookingTicker(nudgeCtx, tablebooking.New(dbConn))
 
 	// Booking requests nobody answered in time, and offered times nobody
 	// answered, lapse here. ExpireRequests only acts on shops that turned
@@ -594,6 +601,35 @@ func runShopVisitDigestScheduler(ctx context.Context, d *usecase.ShopVisitDigest
 			return
 		case <-timer.C:
 			run()
+		}
+	}
+}
+
+// runTableBookingTicker runs the table booking sweeps until ctx is cancelled:
+// expiries and no-shows every minute, slot generation and the capacity
+// reconciliation hourly. A panic in one tick is logged and the ticker carries on.
+func runTableBookingTicker(ctx context.Context, svc *tablebooking.Service) {
+	safe := func(name string, f func()) {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("WARN [table-booking %s]: panicked: %v", name, r)
+			}
+		}()
+		f()
+	}
+	safe("daily", func() { svc.RunDaily(ctx) })
+	minute := time.NewTicker(time.Minute)
+	hour := time.NewTicker(time.Hour)
+	defer minute.Stop()
+	defer hour.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-minute.C:
+			safe("minute", func() { svc.RunMinute(ctx) })
+		case <-hour.C:
+			safe("daily", func() { svc.RunDaily(ctx) })
 		}
 	}
 }
