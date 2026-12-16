@@ -90,6 +90,14 @@ type WatchRule struct {
 	// When set, it overrides the static NotifyUser / NotifySeller flags, allowing
 	// per-status routing (e.g. enquiry negotiation flow).
 	RecipientResolver func(docData map[string]interface{}) (notifyUser bool, notifySeller bool)
+
+	// OnCreate, when set, runs for each newly added document before any
+	// notification. It may rewrite the document (e.g. turn a price enquiry for
+	// a Food & Dining item into an availability enquiry). If it returns true
+	// the creation event is skipped: the rewrite produces a modification event
+	// that notifies with the corrected status. It must never panic the
+	// watcher; errors mean "leave the document as it is" and return false.
+	OnCreate func(ctx context.Context, snap *firestore.DocumentSnapshot) (skip bool)
 }
 
 // userCollection returns the Firestore collection path for end-users.
@@ -233,6 +241,10 @@ func (w *FirestoreWatcher) runSnapshotLoop(ctx context.Context, rule WatchRule) 
 
 			isAdded := change.Kind == firestore.DocumentAdded
 			if change.Kind != firestore.DocumentModified && !(isAdded && rule.NotifyOnCreate) {
+				continue
+			}
+
+			if isAdded && rule.OnCreate != nil && w.runOnCreate(ctx, rule, change.Doc) {
 				continue
 			}
 
@@ -467,4 +479,16 @@ func titleCase(s string) string {
 		}
 	}
 	return strings.Join(words, " ")
+}
+
+// runOnCreate calls the rule's OnCreate hook, containing any panic so a bad
+// document can never stop the watcher.
+func (w *FirestoreWatcher) runOnCreate(ctx context.Context, rule WatchRule, doc *firestore.DocumentSnapshot) (skip bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("WARN [FirestoreWatcher]: %s/%s OnCreate panicked: %v", rule.Collection, doc.Ref.ID, r)
+			skip = false
+		}
+	}()
+	return rule.OnCreate(ctx, doc)
 }

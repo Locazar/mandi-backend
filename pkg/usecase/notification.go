@@ -393,6 +393,7 @@ func (uc *notificationUseCase) StartFirestoreWatcher(ctx context.Context, rules 
 			enquiryRule := notificationSvc.DefaultEnquiryRule()
 			if uc.db != nil {
 				enquiryRule.DataEnricher = uc.enquiryDataEnricher()
+				enquiryRule.OnCreate = notificationSvc.NewAvailabilityNormalizer(uc.enquiryModeLookup())
 			}
 			rules = append(rules, enquiryRule)
 			log.Println("INFO [FirestoreWatcher]: enquiry rule enabled (ENQUIRY_NOTIFICATION_HANDLER=server)")
@@ -451,4 +452,32 @@ func orderStatusBody(status string, orderID string) string {
 		return b
 	}
 	return fmt.Sprintf("Your order #%s status has changed to: %s", orderID, status)
+}
+
+// enquiryModeLookup resolves a product item's enquiry mode from its department,
+// category and sub-category, for turning Food & Dining price enquiries into
+// availability enquiries whichever app created them.
+func (uc *notificationUseCase) enquiryModeLookup() notificationSvc.TaxonomyLookup {
+	resolver := newEnquiryResolver(uc.db)
+	return func(ctx context.Context, productID string) (string, bool) {
+		if resolver == nil || uc.db == nil {
+			return "", false
+		}
+		var row struct {
+			DepartmentID  string
+			CategoryID    string
+			SubCategoryID string
+		}
+		res := uc.db.WithContext(ctx).Raw(
+			`SELECT COALESCE(department_id,'') AS department_id, COALESCE(category_id,'') AS category_id,
+			        COALESCE(sub_category_id,'') AS sub_category_id
+			 FROM product_items WHERE id = ?`, productID).Scan(&row)
+		if res.Error != nil || res.RowsAffected == 0 {
+			if res.Error != nil {
+				log.Printf("WARN [notification]: enquiry mode lookup product=%s: %v", productID, res.Error)
+			}
+			return "", false
+		}
+		return resolver.ModeFor(ctx, row.DepartmentID, row.CategoryID, row.SubCategoryID), true
+	}
 }
