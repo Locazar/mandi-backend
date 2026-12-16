@@ -159,7 +159,14 @@ func (uc *bookingUseCase) AvailableSlots(ctx context.Context, shopID string, ser
 		if err != nil {
 			return nil, err
 		}
-		for _, c := range svcbooking.GenerateClassifiedSlots(free, plannedDur, stepMin, earliest, shortest) {
+		// Gaps are judged against free time without the slack blocks: those
+		// are held back on purpose, so they must not cut the day into pieces
+		// that each look like an unbookable hole.
+		ref, err := uc.freeIntervals(ctx, cfgNoSlack(cfg), shopID, res.ID, date, location)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range svcbooking.GenerateClassifiedSlotsRef(free, ref, plannedDur, stepMin, earliest, shortest) {
 			end := c.Start.Add(plannedDur)
 			if len(equipment) > 0 && len(freeEquipment(equipment, eqBusy, c.Start, end)) == 0 {
 				continue // every shared chair/machine is taken
@@ -1393,4 +1400,15 @@ func serviceSlotStep(svcs []domain.BookingService) int {
 		}
 	}
 	return step
+}
+
+// cfgNoSlack is cfg with slack-absorber blocks switched off, for judging real
+// gaps between bookings.
+func cfgNoSlack(cfg svcbooking.ResolvedConfig) svcbooking.ResolvedConfig {
+	out := make(svcbooking.ResolvedConfig, len(cfg))
+	for k, v := range cfg {
+		out[k] = v
+	}
+	out["slack.mode"] = "NONE"
+	return out
 }

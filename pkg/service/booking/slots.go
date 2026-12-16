@@ -140,6 +140,16 @@ type SlotCandidate struct {
 // shortest is the shortest service (with buffer) the shop sells; zero turns
 // the rule off.
 func GenerateClassifiedSlots(free []Interval, plannedDur time.Duration, stepMin int, earliest time.Time, shortest time.Duration) []SlotCandidate {
+	return GenerateClassifiedSlotsRef(free, nil, plannedDur, stepMin, earliest, shortest)
+}
+
+// GenerateClassifiedSlotsRef is GenerateClassifiedSlots, where the gap before
+// and after a start is measured against ref (the free time WITHOUT the
+// deliberate slack blocks) rather than free. Slack/absorber blocks are held
+// back on purpose, not real bookings, so the pieces they cut the day into must
+// not make every start inside them look like it leaves an unbookable hole.
+// A nil or non-matching ref falls back to free.
+func GenerateClassifiedSlotsRef(free, ref []Interval, plannedDur time.Duration, stepMin int, earliest time.Time, shortest time.Duration) []SlotCandidate {
 	if stepMin <= 0 || plannedDur <= 0 {
 		return nil
 	}
@@ -153,8 +163,15 @@ func GenerateClassifiedSlots(free []Interval, plannedDur time.Duration, stepMin 
 			if t.Before(earliest) {
 				continue
 			}
-			before := t.Sub(iv.Start)
-			after := iv.End.Sub(t.Add(plannedDur))
+			span := iv
+			for _, r := range ref {
+				if r.valid() && !t.Before(r.Start) && !t.Add(plannedDur).After(r.End) {
+					span = r
+					break
+				}
+			}
+			before := t.Sub(span.Start)
+			after := span.End.Sub(t.Add(plannedDur))
 			low := shortest > 0 && ((before > 0 && before < shortest) || (after > 0 && after < shortest))
 			out = append(out, SlotCandidate{Start: t, Low: low})
 		}
