@@ -412,3 +412,11 @@ func (r *bookingRepository) ListEvents(ctx context.Context, bookingID string) ([
 	}
 	return out, nil
 }
+
+func (r *bookingRepository) CountInServiceByResource(ctx context.Context, resourceID, excludeID string) (int64, error) {
+	var n int64
+	err := r.db.WithContext(ctx).Model(&domain.Booking{}).
+		Where("resource_id = ? AND status = ? AND id <> ?", resourceID, domain.BookingInService, excludeID).
+		Count(&n).Error
+	return n, err
+}

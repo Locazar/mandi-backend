@@ -62,6 +62,15 @@ func (r *rulesRepo) CreateBooking(_ context.Context, b *domain.Booking) error {
 	r.bookings = append(r.bookings, b)
 	return nil
 }
+func (r *rulesRepo) CountInServiceByResource(_ context.Context, resourceID, excludeID string) (int64, error) {
+	var n int64
+	for _, b := range r.bookings {
+		if b.ID != excludeID && b.Status == domain.BookingInService && b.ResourceID != nil && *b.ResourceID == resourceID {
+			n++
+		}
+	}
+	return n, nil
+}
 func (r *rulesRepo) CodeExists(context.Context, string) (bool, error) { return false, nil }
 func (r *rulesRepo) AppendEvent(_ context.Context, e *domain.BookingEvent) error {
 	r.events = append(r.events, *e)
@@ -164,6 +173,14 @@ type rulesServices struct {
 	prices     map[string]domain.ProviderPrice // resource|service
 }
 
+func (s *rulesServices) GetResource(_ context.Context, id string) (*domain.BookingResource, error) {
+	for i := range s.resources {
+		if s.resources[i].ID == id {
+			return &s.resources[i], nil
+		}
+	}
+	return nil, gorm.ErrRecordNotFound
+}
 func (s *rulesServices) GetService(_ context.Context, id string) (*domain.BookingService, error) {
 	for i := range s.services {
 		if s.services[i].ID == id {

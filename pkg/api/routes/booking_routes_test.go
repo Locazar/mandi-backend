@@ -36,7 +36,7 @@ func TestBookingRoutes_NoGinConflict(t *testing.T) {
 	// only their method values are attached to the tree).
 	mw := middleware.NewMiddleware(nil)
 	pub := handler.NewBookingPublicHandler(nil, nil, nil, "test-secret", nil, nil)
-	sel := handler.NewBookingSellerHandler(nil, nil, nil, "test-secret", nil)
+	sel := handler.NewBookingSellerHandler(nil, nil, nil, "test-secret", nil, nil)
 	BookingRoutes(api, mw, pub, sel)
 
 	// The service-desk and feedback routes must be in the tree.
@@ -57,6 +57,7 @@ func TestBookingRoutes_NoGinConflict(t *testing.T) {
 		"POST /api/booking/public/b/:code/reschedule":       false,
 		"POST /api/booking/public/b/:code/proposal/accept":  false,
 		"POST /api/booking/public/b/:code/proposal/decline": false,
+		"GET /api/seller/booking/access":                    false,
 	}
 	for _, r := range engine.Routes() {
 		if _, ok := want[r.Method+" "+r.Path]; ok {
@@ -90,8 +91,24 @@ func TestBookingPlatformAdminRoutes_NoGinConflict(t *testing.T) {
 	admin.Group("/app-configs").GET("/", dummy)
 	admin.GET("/dashboard/stats", dummy)
 
-	plat := handler.NewBookingPlatformAdminHandler(nil)
+	plat := handler.NewBookingPlatformAdminHandler(nil, nil)
 	BookingPlatformAdminRoutes(admin, stubAdminHandler{}, plat)
+
+	want := map[string]bool{
+		"GET /api/admin/booking/shops":                 false,
+		"PUT /api/admin/booking/shops/:shop_id/access": false,
+		"GET /api/admin/booking/cancel-reasons":        false,
+	}
+	for _, r := range engine.Routes() {
+		if _, ok := want[r.Method+" "+r.Path]; ok {
+			want[r.Method+" "+r.Path] = true
+		}
+	}
+	for route, found := range want {
+		if !found {
+			t.Errorf("route not registered: %s", route)
+		}
+	}
 }
 
 // stubAdminHandler satisfies handlerInterface.AdminHandler just enough to
@@ -121,7 +138,7 @@ func TestEnquiryModeAdminRoutes_NoGinConflict(t *testing.T) {
 	admin.Group("/departments").GET("/:department_id", dummy)
 	admin.Group("/platform-users").GET("/", dummy)
 	admin.GET("/dashboard/stats", dummy)
-	BookingPlatformAdminRoutes(admin, stubAdminHandler{}, handler.NewBookingPlatformAdminHandler(nil))
+	BookingPlatformAdminRoutes(admin, stubAdminHandler{}, handler.NewBookingPlatformAdminHandler(nil, nil))
 	EnquiryModeAdminRoutes(admin, stubAdminHandler{}, handler.NewEnquiryModeAdminHandler(nil))
 
 	want := map[string]bool{"GET /api/admin/enquiry-modes": false, "PUT /api/admin/enquiry-modes": false}

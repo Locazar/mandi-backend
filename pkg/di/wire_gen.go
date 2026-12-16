@@ -18,6 +18,7 @@ import (
 	"github.com/rohit221990/mandi-backend/pkg/repository"
 	"github.com/rohit221990/mandi-backend/pkg/service/ai"
 	"github.com/rohit221990/mandi-backend/pkg/service/alert_engine"
+	"github.com/rohit221990/mandi-backend/pkg/service/bookingaccess"
 	"github.com/rohit221990/mandi-backend/pkg/service/cloud"
 	"github.com/rohit221990/mandi-backend/pkg/service/crypto"
 	"github.com/rohit221990/mandi-backend/pkg/service/elasticsearch"
@@ -201,12 +202,13 @@ func InitializeApi(cfg config.Config) (*http.ServerHTTP, error) {
 	bookingConfigRepository := repository.NewBookingConfigRepository(gormDB)
 	bookingServiceRepository := repository.NewBookingServiceRepository(gormDB)
 	bookingRepository := repository.NewBookingRepository(gormDB)
-	bookingConfigUseCase := usecase.NewBookingConfigUseCase(bookingConfigRepository)
+	bookingAccessStore := bookingaccess.New(gormDB)
+	bookingConfigUseCase := usecase.NewBookingConfigUseCaseWithAccess(bookingConfigRepository, bookingAccessStore)
 	bookingAdminUseCase := usecase.NewBookingAdminUseCase(bookingServiceRepository, bookingRepository)
 	bookingUseCase := usecase.NewBookingUseCase(bookingRepository, bookingServiceRepository, bookingConfigUseCase, notificationUseCase)
 	bookingPublicHandler := handler.NewBookingPublicHandler(bookingUseCase, bookingConfigUseCase, bookingAdminUseCase, cfg.AdminAuthKey, notificationUseCase, cloudService)
-	bookingSellerHandler := handler.NewBookingSellerHandler(bookingAdminUseCase, bookingConfigUseCase, bookingUseCase, cfg.AdminAuthKey, cloudService)
-	bookingPlatformAdminHandler := handler.NewBookingPlatformAdminHandler(bookingConfigUseCase)
+	bookingSellerHandler := handler.NewBookingSellerHandler(bookingAdminUseCase, bookingConfigUseCase, bookingUseCase, cfg.AdminAuthKey, cloudService, bookingAccessStore)
+	bookingPlatformAdminHandler := handler.NewBookingPlatformAdminHandler(bookingConfigUseCase, bookingAccessStore)
 	enquiryModeAdminHandler := handler.NewEnquiryModeAdminHandler(gormDB)
 	serverHTTP := http.NewServerHTTP(authHandler, middlewareMiddleware, adminHandler, userHandler, cartHandler, paymentHandler, productHandler, orderHandler, couponHandler, offerHandler, stockHandler, brandHandler, notificationHandler, promotionHandler, fcmTokenHandler, searchHandler, alertHandler, uiHandler, alertTemplateHandler, bannerUserHandler, subscriptionPaymentHandler, subscriptionHandler, sellerGuideHandler, jobHandler, jobCategoryHandler, platformUserHandler, handlerHandler, aiHandler, invoiceHandler, shopUpdateHandler, languageHandler, qrCodeHandler, onboardingNudgeHandler, customerNudgeHandler, rewardHandler, verificationNotificationHandler, appUpdateConfigHandler, districtNudgeHandler, subscriptionExpiryNudgeHandler, subscriptionExpiredNudgeHandler, dealHandler, notifyCustomerRequestHandler, shopProductEnquiryHandler, waRelayHandler, leadRequestHandler, shopActionLogHandler, customerWAHandler, callRequestHandler, posterNudgeAdminHandler, bookingPublicHandler, bookingSellerHandler, bookingPlatformAdminHandler, enquiryModeAdminHandler)
 	return serverHTTP, nil

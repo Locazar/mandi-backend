@@ -58,6 +58,8 @@ func bookingErrStatus(err error) int {
 	case errors.Is(err, usecase.ErrOutsideWindow), errors.Is(err, usecase.ErrTooManyActive),
 		errors.Is(err, usecase.ErrQueueFull), errors.Is(err, usecase.ErrInvalidTransition):
 		return http.StatusBadRequest
+	case errors.Is(err, usecase.ErrStaffBusy):
+		return http.StatusConflict
 	case errors.Is(err, usecase.ErrSlotTaken), errors.Is(err, usecase.ErrTimeBlocked),
 		errors.Is(err, usecase.ErrBlockHasBookings), errors.Is(err, usecase.ErrCustomerOverlap),
 		errors.Is(err, usecase.ErrStaleBooking):

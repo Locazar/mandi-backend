@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rohit221990/mandi-backend/pkg/api/handler/response"
 	"github.com/rohit221990/mandi-backend/pkg/domain"
+	"github.com/rohit221990/mandi-backend/pkg/service/bookingaccess"
 	"github.com/rohit221990/mandi-backend/pkg/service/cloud"
 	"github.com/rohit221990/mandi-backend/pkg/usecase/interfaces"
 )
@@ -22,6 +23,8 @@ type BookingSellerHandler struct {
 	// cloudService turns stored image keys into public URLs (same resolver
 	// the catalog/offers APIs use), so clients never guess the bucket.
 	cloudService cloud.CloudService
+	// access is the admin's per-shop switch for appointment booking.
+	access *bookingaccess.Store
 }
 
 func NewBookingSellerHandler(
@@ -30,8 +33,10 @@ func NewBookingSellerHandler(
 	booking interfaces.BookingUseCase,
 	icsSecret string,
 	cloudService cloud.CloudService,
+	access *bookingaccess.Store,
 ) *BookingSellerHandler {
 	return &BookingSellerHandler{
+		access:       access,
 		admin:        admin,
 		config:       config,
 		booking:      booking,
@@ -95,7 +100,7 @@ type putSettingsRequest struct {
 // PutSettings validates and persists shop-level config overrides.
 func (h *BookingSellerHandler) PutSettings(c *gin.Context) {
 	shopID, ok := h.shopID(c)
-	if !ok {
+	if !ok || !h.requireAccess(c, shopID) {
 		return
 	}
 	var req putSettingsRequest
@@ -161,7 +166,7 @@ type enableServiceRequest struct {
 // EnableService toggles a sub-category into appointment scheduling.
 func (h *BookingSellerHandler) EnableService(c *gin.Context) {
 	shopID, ok := h.shopID(c)
-	if !ok {
+	if !ok || !h.requireAccess(c, shopID) {
 		return
 	}
 	var req enableServiceRequest
@@ -440,4 +445,27 @@ func (h *BookingSellerHandler) BookingAction(c *gin.Context) {
 		return
 	}
 	response.SuccessResponse(c, http.StatusOK, "Booking updated", b)
+}
+
+// GetAccess tells the seller app whether the admin has enabled appointment
+// booking for this shop, so it can show or hide the whole feature.
+func (h *BookingSellerHandler) GetAccess(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok {
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "Booking access", gin.H{
+		"allowed": h.access.Allowed(c.Request.Context(), shopID),
+	})
+}
+
+// requireAccess refuses changes for a shop the admin hasn't enabled booking
+// for. Reading stays open so a shop switched off can still see its bookings.
+func (h *BookingSellerHandler) requireAccess(c *gin.Context, shopID string) bool {
+	if h.access.Allowed(c.Request.Context(), shopID) {
+		return true
+	}
+	response.ErrorResponse(c, http.StatusForbidden,
+		"Appointments aren't enabled for your shop yet. Please contact Locazar support.", nil, nil)
+	return false
 }

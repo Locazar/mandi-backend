@@ -85,7 +85,7 @@ var catalogList = []ConfigKeyDef{
 	{Key: "duration.historySamples", Type: TypeInt, Default: 20, Min: f(1), Max: f(500), LevelsAllowed: allLevels, SellerEditable: false, Description: "How many samples to keep"},
 	{Key: "duration.minSamples", Type: TypeInt, Default: 5, Min: f(1), Max: f(100), LevelsAllowed: allLevels, SellerEditable: false, Description: "Samples before stats replace fallback"},
 	{Key: "duration.fallbackMultiplier", Type: TypeNumber, Default: 1.2, Min: f(0.1), Max: f(5), LevelsAllowed: allLevels, SellerEditable: false, Description: "menu duration x this until enough samples"},
-	{Key: "slack.mode", Type: TypeEnum, Default: "ABSORBER_BLOCKS", Enum: []string{"ABSORBER_BLOCKS", "UTILIZATION_CAP", "NONE"}, LevelsAllowed: svcLevels, SellerEditable: false, Description: "Slack-absorption strategy"},
+	{Key: "slack.mode", Type: TypeEnum, Default: "NONE", Enum: []string{"ABSORBER_BLOCKS", "UTILIZATION_CAP", "NONE"}, LevelsAllowed: svcLevels, SellerEditable: false, Description: "Slack-absorption strategy. NONE by default: ABSORBER_BLOCKS holds back a block every few hours, which cut the day into pieces too short for longer services"},
 	{Key: "slack.absorberBlockMin", Type: TypeDuration, Default: 15, Min: f(0), Max: f(240), LevelsAllowed: svcLevels, SellerEditable: false, Description: "Length of each absorber block"},
 	{Key: "slack.absorberEveryMin", Type: TypeDuration, Default: 120, Min: f(1), Max: f(1440), LevelsAllowed: svcLevels, SellerEditable: false, Description: "Interval between absorber blocks"},
 	{Key: "slack.utilizationCap", Type: TypeNumber, Default: 0.85, Min: f(0), Max: f(1), LevelsAllowed: svcLevels, SellerEditable: false, Description: "Max utilization when slack.mode=UTILIZATION_CAP"},
@@ -143,6 +143,7 @@ var catalogList = []ConfigKeyDef{
 	{Key: "customer.lateCancelCountsAsStrike", Type: TypeBool, Default: false, LevelsAllowed: shopLevels, SellerEditable: true, Description: "A late cancellation adds to the customer's strikes, like a no-show"},
 
 	{Key: "arrival.automationEnabled", Type: TypeBool, Default: false, LevelsAllowed: shopLevels, SellerEditable: true, Description: "Let the system act on late and missing customers: no-show prompts, automatic no-show, automatic completion and overrun messages"},
+	{Key: "arrival.promptEnabled", Type: TypeBool, Default: true, LevelsAllowed: shopLevels, SellerEditable: true, Description: "Tell the owner once when a booked customer hasn't arrived (so they can mark a no-show and free the slot). Never changes a booking; the automatic actions stay under arrival.automationEnabled"},
 	{Key: "late.limitMin", Type: TypeDuration, Default: 15, Min: f(5), Max: f(60), LevelsAllowed: svcLevels, SellerEditable: true, Description: "Minutes after the start with no check-in before the owner is asked to mark a no-show"},
 	{Key: "late.action", Type: TypeEnum, Default: "ASK", Enum: []string{"ASK", "SHORTEN", "FULL"}, LevelsAllowed: svcLevels, SellerEditable: true, Description: "What happens to a customer who arrives past the grace period: ask the owner each time, shorten the service to fit, or serve in full"},
 	{Key: "late.waitMoreMin", Type: TypeDuration, Default: 10, Min: f(1), Max: f(60), LevelsAllowed: shopLevels, SellerEditable: false, Description: "How long \"Wait\" holds off the no-show prompt"},

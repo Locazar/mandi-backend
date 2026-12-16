@@ -398,3 +398,29 @@ func TestIntegration_Rules_ArrivalSweepQueryAndUndoNoShow(t *testing.T) {
 		t.Errorf("status = %s; the refused undo must change nothing", now2.Status)
 	}
 }
+
+// A staff member's running services are counted, not their bookings, and the
+// booking being started is not counted against itself.
+func TestIntegration_Rules_CountInServiceByResource(t *testing.T) {
+	db := setupRulesDB(t)
+	repo := NewBookingRepository(db)
+	ctx := context.Background()
+	start := time.Date(2030, 6, 4, 10, 0, 0, 0, time.UTC)
+	running := newBooking("run1", "r1", "", "IN_SERVICE", start)
+	waiting := newBooking("wait1", "r1", "", "CHECKED_IN", start.Add(2*time.Hour))
+	other := newBooking("run2", "r2", "", "IN_SERVICE", start)
+	for _, b := range []*domain.Booking{running, waiting, other} {
+		if err := repo.CreateBooking(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := repo.CountInServiceByResource(ctx, "r1", waiting.ID); err != nil || n != 1 {
+		t.Errorf("r1 has one running service: n=%d err=%v", n, err)
+	}
+	if n, _ := repo.CountInServiceByResource(ctx, "r1", running.ID); n != 0 {
+		t.Errorf("the running booking must not count against itself: n=%d", n)
+	}
+	if n, _ := repo.CountInServiceByResource(ctx, "r3", ""); n != 0 {
+		t.Errorf("r3 is idle: n=%d", n)
+	}
+}

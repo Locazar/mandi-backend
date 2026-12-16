@@ -324,14 +324,21 @@ func TestNoShow_WaitMoreHoldsOffThenPromptsAgain(t *testing.T) {
 	}
 }
 
-func TestNoShow_AutomationOffDoesNothingAtAll(t *testing.T) {
+func TestNoShow_AutomationOffNeverChangesAStatus(t *testing.T) {
 	s, r := p3Shop([]domain.BookingService{svcDef("cut", 30)}, staffDef("ravi"))
 	s.cfg["arrival.automationEnabled"] = false
 	b := booked(t, s, 16, 30, "+911")
 	sweep(t, s, tuesday(23, 0)) // hours after the end
 	got := stored(r, b.ID)
-	if got.Status != domain.BookingConfirmed || len(eventTypes(r.rulesRepo)) > 1 {
+	// Nothing automatic: the booking stays as it was. The only thing that may
+	// happen is the single "hasn't arrived" nudge to the owner.
+	if got.Status != domain.BookingConfirmed || eventTypes(r.rulesRepo)["ARRIVAL_PROMPT"] > 1 {
 		t.Errorf("status %s, events %v", got.Status, eventTypes(r.rulesRepo))
+	}
+	for typ := range eventTypes(r.rulesRepo) {
+		if typ != "CREATED" && typ != "ARRIVAL_PROMPT" {
+			t.Errorf("unexpected automatic event %q with automation off", typ)
+		}
 	}
 }
 

@@ -67,6 +67,7 @@ func BookingRoutes(
 	// ── Seller ───────────────────────────────────────────────────────────
 	seller := api.Group("/seller/booking", mw.AuthenticateAdmin())
 	{
+		seller.GET("/access", sellerH.GetAccess)
 		seller.GET("/settings", sellerH.GetSettings)
 		seller.PUT("/settings", sellerH.PutSettings)
 
@@ -124,5 +125,8 @@ func BookingPlatformAdminRoutes(
 	{
 		grp.GET("/cancel-reasons", h.GetCancelReasons)
 		grp.PUT("/cancel-reasons", h.PutCancelReasons)
+		// Which shops have appointment booking switched on.
+		grp.GET("/shops", h.ListShops)
+		grp.PUT("/shops/:shop_id/access", h.SetShopAccess)
 	}
 }

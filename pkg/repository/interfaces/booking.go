@@ -155,6 +155,9 @@ type BookingRepository interface {
 	CountCustomerActiveInRange(ctx context.Context, shopID, customerID, phone string, from, to time.Time) (int64, error)
 	ListCustomerOverlapping(ctx context.Context, customerID, phone string, from, to time.Time) ([]domain.Booking, error)
 	ListActiveByEquipment(ctx context.Context, equipmentID string, from, to time.Time) ([]domain.Booking, error)
+	// CountInServiceByResource is how many services are being delivered by this
+	// resource right now, not counting excludeID.
+	CountInServiceByResource(ctx context.Context, resourceID, excludeID string) (int64, error)
 	CountActiveByResourceInRange(ctx context.Context, resourceIDs []string, from, to time.Time) (map[string]int, error)
 	CreateBlockedCustomer(ctx context.Context, c *domain.BlockedCustomer) error
 	DeleteBlockedCustomer(ctx context.Context, shopID, id string) (bool, error)

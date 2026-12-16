@@ -22,11 +22,13 @@ import (
 
 // Sentinel errors surfaced to handlers for appropriate HTTP status mapping.
 var (
-	ErrBookingDisabled   = errors.New("booking is not enabled for this shop")
-	ErrBookingPaused     = errors.New("booking is paused for today")
-	ErrOutsideWindow     = errors.New("requested time is outside the bookable window")
-	ErrTooManyActive     = errors.New("customer has too many active bookings at this shop")
-	ErrNoResource        = errors.New("no eligible resource is available for this time")
+	ErrBookingDisabled = errors.New("booking is not enabled for this shop")
+	ErrBookingPaused   = errors.New("booking is paused for today")
+	ErrOutsideWindow   = errors.New("requested time is outside the bookable window")
+	ErrTooManyActive   = errors.New("customer has too many active bookings at this shop")
+	ErrNoResource      = errors.New("no eligible resource is available for this time")
+	// ErrStaffBusy: starting a service for someone who is still serving another.
+	ErrStaffBusy         = errors.New("that staff member is still serving someone; finish that service first")
 	ErrSlotTaken         = errors.New("that slot has just been taken")
 	ErrQueueFull         = errors.New("the queue is full")
 	ErrInvalidTransition = errors.New("invalid status transition")
@@ -783,6 +785,9 @@ func (uc *bookingUseCase) Transition(ctx context.Context, bookingID, requireShop
 			return nil, lerr
 		}
 	case domain.BookingInService:
+		if err := uc.ensureStaffFree(ctx, b); err != nil {
+			return nil, err
+		}
 		uc.startEarly(ctx, b, now)
 		b.ActualStart = &now
 	case domain.BookingCompleted:
@@ -1411,4 +1416,26 @@ func cfgNoSlack(cfg svcbooking.ResolvedConfig) svcbooking.ResolvedConfig {
 	}
 	out["slack.mode"] = "NONE"
 	return out
+}
+
+// ensureStaffFree refuses to start a service for a staff member (or chair) who
+// is already serving as many people as they can: one person at a time unless
+// the resource's capacity says otherwise. A booking with no staff member
+// assigned is not checked.
+func (uc *bookingUseCase) ensureStaffFree(ctx context.Context, b *domain.Booking) error {
+	if b.ResourceID == nil {
+		return nil
+	}
+	capacity := int64(1)
+	if r, err := uc.services.GetResource(ctx, *b.ResourceID); err == nil && r != nil && r.Capacity > 1 {
+		capacity = int64(r.Capacity)
+	}
+	n, err := uc.bookings.CountInServiceByResource(ctx, *b.ResourceID, b.ID)
+	if err != nil {
+		return err
+	}
+	if n >= capacity {
+		return ErrStaffBusy
+	}
+	return nil
 }

@@ -437,6 +437,19 @@ func (uc *bookingUseCase) SweepArrivals(ctx context.Context) (ucinterfaces.Arriv
 			continue
 		}
 		if !cfg.Bool("arrival.automationEnabled") {
+			// Automation is off: no automatic changes. Still nudge the owner
+			// once about a customer who hasn't come, so a no-show is marked
+			// and the time goes back on sale instead of sitting held.
+			if b.Status == domain.BookingConfirmed && cfg.Bool("arrival.promptEnabled") {
+				switch perr := uc.promptNotArrived(ctx, cfg, b, now, &res); {
+				case perr == nil:
+				case errors.Is(perr, ErrInvalidTransition), errors.Is(perr, ErrStaleBooking):
+					res.Skipped++
+				default:
+					res.Errors++
+				}
+				continue
+			}
 			res.Skipped++
 			continue
 		}
@@ -475,18 +488,40 @@ func (uc *bookingUseCase) sweepNotArrived(ctx context.Context, cfg svcbooking.Re
 		res.AutoNoShows++
 		return nil
 	}
+	if done, err := uc.promptNotArrivedIfDue(ctx, cfg, b, now, res); done || err != nil {
+		return err
+	}
+	return uc.sweepEndPrompt(ctx, b, now, res)
+}
+
+// promptNotArrived is the prompt-only part of the arrival sweep, for shops with
+// automation off. It never changes a booking's status.
+func (uc *bookingUseCase) promptNotArrived(ctx context.Context, cfg svcbooking.ResolvedConfig, b *domain.Booking, now time.Time, res *ucinterfaces.ArrivalSweepResult) error {
+	if b.StartAt == nil || b.EndAt == nil {
+		return nil
+	}
+	if b.RunningLateMin != nil && b.LateDecision == nil {
+		return nil // the owner is already deciding about this customer
+	}
+	_, err := uc.promptNotArrivedIfDue(ctx, cfg, b, now, res)
+	return err
+}
+
+// promptNotArrivedIfDue tells the owner once that a booked customer hasn't
+// arrived, after late.limitMin. It reports whether it sent the prompt.
+func (uc *bookingUseCase) promptNotArrivedIfDue(ctx context.Context, cfg svcbooking.ResolvedConfig, b *domain.Booking, now time.Time, res *ucinterfaces.ArrivalSweepResult) (bool, error) {
 	if now.After(b.StartAt.Add(time.Duration(cfg.Int("late.limitMin"))*time.Minute)) &&
 		b.ArrivalPromptAt == nil && (b.WaitUntil == nil || !now.Before(*b.WaitUntil)) {
 		b.ArrivalPromptAt, b.WaitUntil = &now, nil
 		if err := uc.save(ctx, b, "ARRIVAL_PROMPT", domain.ActorSystem, map[string]any{}); err != nil {
-			return err
+			return false, err
 		}
 		uc.notifySeller(b, "booking_not_arrived", "Customer hasn't arrived",
 			"A customer hasn't arrived. Mark as no-show, or wait a few more minutes.", "booked")
 		res.Prompts++
-		return nil
+		return true, nil
 	}
-	return uc.sweepEndPrompt(ctx, b, now, res)
+	return false, nil
 }
 
 // sweepEndPrompt asks "did this happen?" once the booking's end time passes

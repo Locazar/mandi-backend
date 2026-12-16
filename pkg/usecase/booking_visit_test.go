@@ -32,6 +32,16 @@ func newVisitFakeBookings(bs ...*domain.Booking) *visitFakeBookings {
 	return f
 }
 
+func (f *visitFakeBookings) CountInServiceByResource(_ context.Context, resourceID, excludeID string) (int64, error) {
+	var n int64
+	for _, b := range f.byID {
+		if b.ID != excludeID && b.Status == domain.BookingInService && b.ResourceID != nil && *b.ResourceID == resourceID {
+			n++
+		}
+	}
+	return n, nil
+}
+
 func (f *visitFakeBookings) GetBookingByID(_ context.Context, id string) (*domain.Booking, error) {
 	if b, ok := f.byID[id]; ok {
 		return b, nil
