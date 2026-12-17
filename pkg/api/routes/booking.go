@@ -77,6 +77,9 @@ func BookingRoutes(
 		seller.GET("/subcategories", sellerH.ListSubCategories)
 		seller.GET("/services", sellerH.ListServices)
 		seller.POST("/services", sellerH.EnableService)
+		seller.GET("/services/:id/photos", sellerH.ListServicePhotos)
+		seller.POST("/services/:id/photos", sellerH.AddServicePhoto)
+		seller.DELETE("/services/:id/photos/:photo_id", sellerH.DeleteServicePhoto)
 
 		seller.GET("/resources", sellerH.ListResources)
 		seller.POST("/resources", sellerH.UpsertResource)

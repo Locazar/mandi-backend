@@ -1,8 +1,11 @@
 package handler
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -10,6 +13,7 @@ import (
 	"github.com/rohit221990/mandi-backend/pkg/api/handler/response"
 	"github.com/rohit221990/mandi-backend/pkg/domain"
 	"github.com/rohit221990/mandi-backend/pkg/service/bookingaccess"
+	"github.com/rohit221990/mandi-backend/pkg/service/bookingphotos"
 	"github.com/rohit221990/mandi-backend/pkg/service/cloud"
 	"github.com/rohit221990/mandi-backend/pkg/usecase/interfaces"
 )
@@ -27,6 +31,8 @@ type BookingSellerHandler struct {
 	cloudService cloud.CloudService
 	// access is the admin's per-shop switch for appointment booking.
 	access *bookingaccess.Store
+	// photos holds the pictures the seller uploads for each service.
+	photos *bookingphotos.Store
 }
 
 func NewBookingSellerHandler(
@@ -36,8 +42,10 @@ func NewBookingSellerHandler(
 	icsSecret string,
 	cloudService cloud.CloudService,
 	access *bookingaccess.Store,
+	photos *bookingphotos.Store,
 ) *BookingSellerHandler {
 	return &BookingSellerHandler{
+		photos:       photos,
 		access:       access,
 		admin:        admin,
 		config:       config,
@@ -527,4 +535,138 @@ func (h *BookingSellerHandler) SetDefaultType(c *gin.Context) {
 	default:
 		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to save the default", err, nil)
 	}
+}
+
+// ── Service photos ──────────────────────────────────────────────────────────
+
+const maxServicePhotoBytes = 8 << 20
+
+var servicePhotoTypes = map[string]bool{"image/jpeg": true, "image/png": true, "image/webp": true}
+
+type servicePhotoJSON struct {
+	ID  int64  `json:"id"`
+	URL string `json:"url"`
+}
+
+func (h *BookingSellerHandler) photoList(ctx context.Context, serviceID string) []servicePhotoJSON {
+	out := []servicePhotoJSON{}
+	m, err := h.photos.List(ctx, []string{serviceID})
+	if err != nil {
+		return out
+	}
+	for _, p := range m[serviceID] {
+		out = append(out, servicePhotoJSON{ID: p.ID, URL: cloud.ResolveURL(h.cloudService, p.ObjectKey)})
+	}
+	return out
+}
+
+// ListServicePhotos lists the photos of one of the seller's services.
+func (h *BookingSellerHandler) ListServicePhotos(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok {
+		return
+	}
+	serviceID := c.Param("id")
+	if !h.ownsService(c, shopID, serviceID) {
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "Service photos", h.photoList(c.Request.Context(), serviceID))
+}
+
+// AddServicePhoto uploads one picture (form field "image") for a service.
+func (h *BookingSellerHandler) AddServicePhoto(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok || !h.requireAccess(c, shopID) {
+		return
+	}
+	serviceID := c.Param("id")
+	if !h.ownsService(c, shopID, serviceID) {
+		return
+	}
+	fh, err := c.FormFile("image")
+	if err != nil || fh == nil {
+		response.ErrorResponse(c, http.StatusBadRequest, "Choose a photo to upload", err, nil)
+		return
+	}
+	if fh.Size <= 0 || fh.Size > maxServicePhotoBytes {
+		response.ErrorResponse(c, http.StatusBadRequest, "The photo must be smaller than 8 MB", nil, nil)
+		return
+	}
+	f, err := fh.Open()
+	if err != nil {
+		response.ErrorResponse(c, http.StatusBadRequest, "Could not read the photo", err, nil)
+		return
+	}
+	head := make([]byte, 512)
+	n, _ := f.Read(head)
+	f.Close()
+	ctype := http.DetectContentType(head[:n])
+	if !servicePhotoTypes[ctype] {
+		response.ErrorResponse(c, http.StatusBadRequest, "Use a JPG, PNG or WebP photo", nil, nil)
+		return
+	}
+	// Check there is room before storing the file.
+	if m, err := h.photos.List(c.Request.Context(), []string{serviceID}); err == nil && len(m[serviceID]) >= bookingphotos.MaxPerService {
+		response.ErrorResponse(c, http.StatusConflict, fmt.Sprintf("A service can have up to %d photos", bookingphotos.MaxPerService), nil, nil)
+		return
+	}
+	key, err := h.cloudService.SaveFile(c.Request.Context(), fh, cloud.SaveOptions{
+		Namespace: "booking-services", Visibility: cloud.VisibilityPublic, ContentType: ctype,
+	})
+	if err != nil {
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to upload the photo", err, nil)
+		return
+	}
+	p, err := h.photos.Add(c.Request.Context(), shopID, serviceID, key)
+	if err != nil {
+		_ = h.cloudService.DeleteObject(c.Request.Context(), key) // do not leave an orphan file
+		switch {
+		case errors.Is(err, bookingphotos.ErrLimit):
+			response.ErrorResponse(c, http.StatusConflict, fmt.Sprintf("A service can have up to %d photos", bookingphotos.MaxPerService), nil, nil)
+		case errors.Is(err, bookingphotos.ErrNotFound):
+			response.ErrorResponse(c, http.StatusNotFound, "Service not found", nil, nil)
+		default:
+			response.ErrorResponse(c, http.StatusInternalServerError, "Failed to save the photo", err, nil)
+		}
+		return
+	}
+	response.SuccessResponse(c, http.StatusCreated, "Photo added", servicePhotoJSON{ID: p.ID, URL: cloud.ResolveURL(h.cloudService, key)})
+}
+
+// DeleteServicePhoto removes one photo of a service.
+func (h *BookingSellerHandler) DeleteServicePhoto(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok {
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("photo_id"), 10, 64)
+	if err != nil || id <= 0 {
+		response.ErrorResponse(c, http.StatusNotFound, "Photo not found", nil, nil)
+		return
+	}
+	key, err := h.photos.Delete(c.Request.Context(), shopID, c.Param("id"), id)
+	if err != nil {
+		if errors.Is(err, bookingphotos.ErrNotFound) {
+			response.ErrorResponse(c, http.StatusNotFound, "Photo not found", nil, nil)
+			return
+		}
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to delete the photo", err, nil)
+		return
+	}
+	_ = h.cloudService.DeleteObject(c.Request.Context(), key)
+	response.SuccessResponse(c, http.StatusOK, "Photo removed", nil)
+}
+
+// ownsService answers 404 unless the service belongs to the seller's shop.
+func (h *BookingSellerHandler) ownsService(c *gin.Context, shopID, serviceID string) bool {
+	svcs, err := h.admin.ListServices(c.Request.Context(), shopID, false)
+	if err == nil {
+		for _, s := range svcs {
+			if s.ID == serviceID {
+				return true
+			}
+		}
+	}
+	response.ErrorResponse(c, http.StatusNotFound, "Service not found", err, nil)
+	return false
 }

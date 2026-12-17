@@ -19,6 +19,7 @@ import (
 	"github.com/rohit221990/mandi-backend/pkg/service/ai"
 	"github.com/rohit221990/mandi-backend/pkg/service/alert_engine"
 	"github.com/rohit221990/mandi-backend/pkg/service/bookingaccess"
+	"github.com/rohit221990/mandi-backend/pkg/service/bookingphotos"
 	"github.com/rohit221990/mandi-backend/pkg/service/tablebooking"
 	"github.com/rohit221990/mandi-backend/pkg/service/cloud"
 	"github.com/rohit221990/mandi-backend/pkg/service/crypto"
@@ -204,11 +205,12 @@ func InitializeApi(cfg config.Config) (*http.ServerHTTP, error) {
 	bookingServiceRepository := repository.NewBookingServiceRepository(gormDB)
 	bookingRepository := repository.NewBookingRepository(gormDB)
 	bookingAccessStore := bookingaccess.New(gormDB)
+	bookingPhotoStore := bookingphotos.New(gormDB)
 	bookingConfigUseCase := usecase.NewBookingConfigUseCaseWithAccess(bookingConfigRepository, bookingAccessStore)
 	bookingAdminUseCase := usecase.NewBookingAdminUseCase(bookingServiceRepository, bookingRepository)
 	bookingUseCase := usecase.NewBookingUseCase(bookingRepository, bookingServiceRepository, bookingConfigUseCase, notificationUseCase)
-	bookingPublicHandler := handler.NewBookingPublicHandler(bookingUseCase, bookingConfigUseCase, bookingAdminUseCase, cfg.AdminAuthKey, notificationUseCase, cloudService)
-	bookingSellerHandler := handler.NewBookingSellerHandler(bookingAdminUseCase, bookingConfigUseCase, bookingUseCase, cfg.AdminAuthKey, cloudService, bookingAccessStore)
+	bookingPublicHandler := handler.NewBookingPublicHandler(bookingUseCase, bookingConfigUseCase, bookingAdminUseCase, cfg.AdminAuthKey, notificationUseCase, cloudService, bookingPhotoStore)
+	bookingSellerHandler := handler.NewBookingSellerHandler(bookingAdminUseCase, bookingConfigUseCase, bookingUseCase, cfg.AdminAuthKey, cloudService, bookingAccessStore, bookingPhotoStore)
 	bookingPlatformAdminHandler := handler.NewBookingPlatformAdminHandler(bookingConfigUseCase, bookingAccessStore)
 	tableBookingService := tablebooking.New(gormDB)
 	tableBookingHandler := handler.NewTableBookingHandler(tableBookingService, bookingAdminUseCase)

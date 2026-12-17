@@ -25,8 +25,8 @@ func TestTableBookingRoutes_NoGinConflict(t *testing.T) {
 	api.Group("/admin").GET("/booking/shops", dummy)
 
 	mw := middleware.NewMiddleware(nil)
-	BookingRoutes(api, mw, handler.NewBookingPublicHandler(nil, nil, nil, "s", nil, nil),
-		handler.NewBookingSellerHandler(nil, nil, nil, "s", nil, nil))
+	BookingRoutes(api, mw, handler.NewBookingPublicHandler(nil, nil, nil, "s", nil, nil, nil),
+		handler.NewBookingSellerHandler(nil, nil, nil, "s", nil, nil, nil))
 	TableBookingRoutes(api, mw, handler.NewTableBookingHandler(nil, nil))
 
 	have := map[string]bool{}

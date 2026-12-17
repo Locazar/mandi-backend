@@ -10,6 +10,7 @@ import (
 	"github.com/rohit221990/mandi-backend/pkg/api/handler/request"
 	"github.com/rohit221990/mandi-backend/pkg/api/handler/response"
 	"github.com/rohit221990/mandi-backend/pkg/domain"
+	"github.com/rohit221990/mandi-backend/pkg/service/bookingphotos"
 	"github.com/rohit221990/mandi-backend/pkg/service/cloud"
 	"github.com/rohit221990/mandi-backend/pkg/usecase"
 	"github.com/rohit221990/mandi-backend/pkg/usecase/interfaces"
@@ -31,6 +32,8 @@ type BookingPublicHandler struct {
 	// cloudService turns a stored sub-category image key into a public URL
 	// (same resolver the seller app's service list uses). Optional.
 	cloudService cloud.CloudService
+	// photos are the pictures sellers uploaded for their services.
+	photos *bookingphotos.Store
 }
 
 func NewBookingPublicHandler(
@@ -40,8 +43,9 @@ func NewBookingPublicHandler(
 	icsSecret string,
 	notifier interfaces.NotificationUseCase,
 	cloudService cloud.CloudService,
+	photos *bookingphotos.Store,
 ) *BookingPublicHandler {
-	return &BookingPublicHandler{booking: booking, config: config, admin: admin, icsSecret: icsSecret, notifier: notifier, cloudService: cloudService}
+	return &BookingPublicHandler{booking: booking, config: config, admin: admin, icsSecret: icsSecret, notifier: notifier, cloudService: cloudService, photos: photos}
 }
 
 // bookingErrStatus maps usecase sentinel errors to HTTP status codes.
@@ -162,9 +166,21 @@ func (h *BookingPublicHandler) ListShopServices(c *gin.Context) {
 			images[s.SubCategoryID] = url
 		}
 	}
+	// The pictures the seller uploaded for each service (best-effort).
+	ids := make([]string, 0, len(svcs))
+	for _, s := range svcs {
+		ids = append(ids, s.ID)
+	}
+	uploaded, _ := h.photos.List(c.Request.Context(), ids)
 	out := make([]publicBookingService, 0, len(svcs))
 	for _, s := range svcs {
-		out = append(out, publicBookingService{BookingService: s, ImageURL: images[s.SubCategoryID]})
+		photos := []string{}
+		for _, p := range uploaded[s.ID] {
+			if u := cloud.ResolveURL(h.cloudService, p.ObjectKey); u != "" {
+				photos = append(photos, u)
+			}
+		}
+		out = append(out, publicBookingService{BookingService: s, ImageURL: images[s.SubCategoryID], Photos: photos})
 	}
 	response.SuccessResponse(c, http.StatusOK, "Booking services", out)
 }
@@ -173,6 +189,8 @@ func (h *BookingPublicHandler) ListShopServices(c *gin.Context) {
 type publicBookingService struct {
 	domain.BookingService
 	ImageURL string `json:"image_url"`
+	// Photos are the pictures the seller uploaded for this service.
+	Photos []string `json:"photos"`
 }
 
 // bookableRef marks one active, bookable service for the customer home feed.

@@ -21,6 +21,7 @@ import (
 	aiservice "github.com/rohit221990/mandi-backend/pkg/service/ai"
 	"github.com/rohit221990/mandi-backend/pkg/service/alert_engine"
 	"github.com/rohit221990/mandi-backend/pkg/service/bookingaccess"
+	"github.com/rohit221990/mandi-backend/pkg/service/bookingphotos"
 	"github.com/rohit221990/mandi-backend/pkg/service/tablebooking"
 	"github.com/rohit221990/mandi-backend/pkg/service/cloud"
 	"github.com/rohit221990/mandi-backend/pkg/service/crypto"
@@ -204,6 +205,7 @@ func InitializeApi(cfg config.Config) (*http.ServerHTTP, error) {
 
 		// booking & appointment system
 		bookingaccess.New,
+		bookingphotos.New,
 		tablebooking.New,
 		usecase.NewBookingConfigUseCaseWithAccess,
 		usecase.NewBookingAdminUseCase,
