@@ -111,7 +111,14 @@ type Settings struct {
 	// WalkInReservePct keeps this share (0–50) of every slot back from online
 	// booking so walk-ins can always be seated. 0 = off.
 	WalkInReservePct int `json:"walk_in_reserve_pct"`
+	// AcceptingBookings pauses online booking for the whole restaurant when
+	// false. Nil in a request means "leave it as it is", so an older app that
+	// does not send it can never switch a restaurant off.
+	AcceptingBookings *bool `json:"accepting_bookings,omitempty"`
 }
+
+// Accepting reports whether new online bookings are being taken.
+func (s Settings) Accepting() bool { return s.AcceptingBookings == nil || *s.AcceptingBookings }
 
 // Template is a recurring slot pattern.
 type Template struct {

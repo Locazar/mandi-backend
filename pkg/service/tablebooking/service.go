@@ -120,10 +120,11 @@ func (s *Service) reserveFor(ctx context.Context, shopID string, pct int) int {
 
 // GetSettings returns the restaurant's settings, or the defaults.
 func (s *Service) GetSettings(ctx context.Context, shopID string) (Settings, error) {
-	out := Settings{ShopID: shopID, BookingMode: "instant", GraceMinutes: 15, Timezone: defaultTZ}
+	yes := true
+	out := Settings{ShopID: shopID, BookingMode: "instant", GraceMinutes: 15, Timezone: defaultTZ, AcceptingBookings: &yes}
 	var rows []Settings
 	if err := s.db.WithContext(ctx).Raw(
-		`SELECT shop_id, booking_mode, grace_minutes, timezone, walk_in_reserve_pct FROM table_booking_settings WHERE shop_id = ?`, shopID,
+		`SELECT shop_id, booking_mode, grace_minutes, timezone, walk_in_reserve_pct, accepting_bookings FROM table_booking_settings WHERE shop_id = ?`, shopID,
 	).Scan(&rows).Error; err != nil {
 		return out, err
 	}
@@ -161,13 +162,18 @@ func (s *Service) PutSettings(ctx context.Context, in Settings, actor string) er
 		return newErr(CodeInvalidInput, "Unknown time zone")
 	}
 	before, _ := s.GetSettings(ctx, in.ShopID)
+	if in.AcceptingBookings == nil {
+		keep := before.Accepting()
+		in.AcceptingBookings = &keep
+	}
 	err := s.db.WithContext(ctx).Exec(`
-		INSERT INTO table_booking_settings (shop_id, booking_mode, grace_minutes, timezone, walk_in_reserve_pct, updated_at)
-		VALUES (?, ?, ?, ?, ?, NOW())
+		INSERT INTO table_booking_settings (shop_id, booking_mode, grace_minutes, timezone, walk_in_reserve_pct, accepting_bookings, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, NOW())
 		ON CONFLICT (shop_id) DO UPDATE SET booking_mode = EXCLUDED.booking_mode,
 		  grace_minutes = EXCLUDED.grace_minutes, timezone = EXCLUDED.timezone,
-		  walk_in_reserve_pct = EXCLUDED.walk_in_reserve_pct, updated_at = NOW()`,
-		in.ShopID, in.BookingMode, in.GraceMinutes, in.Timezone, in.WalkInReservePct).Error
+		  walk_in_reserve_pct = EXCLUDED.walk_in_reserve_pct,
+		  accepting_bookings = EXCLUDED.accepting_bookings, updated_at = NOW()`,
+		in.ShopID, in.BookingMode, in.GraceMinutes, in.Timezone, in.WalkInReservePct, *in.AcceptingBookings).Error
 	if err != nil {
 		return err
 	}
@@ -367,6 +373,9 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*Booking, bool, e
 		if err != nil {
 			return err
 		}
+		if in.Source == SourceApp && !settings.Accepting() {
+			return newErr(CodeNotAvailable, "This restaurant is not taking bookings right now")
+		}
 		status := StatusConfirmed
 		switch {
 		case in.Source == SourceWalkIn:
@@ -446,9 +455,10 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*Booking, bool, e
 var errSlotFull = errors.New("slot full")
 
 func (s *Service) settingsTx(tx *gorm.DB, shopID string) (Settings, error) {
-	out := Settings{ShopID: shopID, BookingMode: "instant", GraceMinutes: 15, Timezone: defaultTZ}
+	yes := true
+	out := Settings{ShopID: shopID, BookingMode: "instant", GraceMinutes: 15, Timezone: defaultTZ, AcceptingBookings: &yes}
 	var rows []Settings
-	if err := tx.Raw(`SELECT shop_id, booking_mode, grace_minutes, timezone, walk_in_reserve_pct FROM table_booking_settings WHERE shop_id = ?`, shopID).Scan(&rows).Error; err != nil {
+	if err := tx.Raw(`SELECT shop_id, booking_mode, grace_minutes, timezone, walk_in_reserve_pct, accepting_bookings FROM table_booking_settings WHERE shop_id = ?`, shopID).Scan(&rows).Error; err != nil {
 		return out, err
 	}
 	if len(rows) > 0 {
@@ -727,4 +737,11 @@ func (s *Service) Modify(ctx context.Context, bookingID int64, customerID string
 	b := out.booking()
 	s.kick()
 	return &b, nil
+}
+
+// Accepting reports whether the restaurant is taking new online bookings. A
+// database fault answers "yes": a hiccup must not shut a restaurant's door.
+func (s *Service) Accepting(ctx context.Context, shopID string) bool {
+	st, err := s.GetSettings(ctx, shopID)
+	return err != nil || st.Accepting()
 }

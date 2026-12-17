@@ -25,7 +25,9 @@ type fakeAdmin struct {
 	shop string
 }
 
-func (f fakeAdmin) ShopIDForAdmin(ctx context.Context, adminID string) (string, error) { return f.shop, nil }
+func (f fakeAdmin) ShopIDForAdmin(ctx context.Context, adminID string) (string, error) {
+	return f.shop, nil
+}
 
 func tbRouter(t *testing.T) (*gin.Engine, *gorm.DB, string, int64) {
 	t.Helper()
@@ -43,17 +45,20 @@ func tbRouter(t *testing.T) (*gin.Engine, *gorm.DB, string, int64) {
 	up81, _ := os.ReadFile("../../db/migrations/000081_table_slot_meal.up.sql")
 	down79, _ := os.ReadFile("../../db/migrations/000079_table_booking_bill.down.sql")
 	up79, _ := os.ReadFile("../../db/migrations/000079_table_booking_bill.up.sql")
+	down83, _ := os.ReadFile("../../db/migrations/000083_table_booking_accepting.down.sql")
+	up83, _ := os.ReadFile("../../db/migrations/000083_table_booking_accepting.up.sql")
 	down78, _ := os.ReadFile("../../db/migrations/000078_table_booking_walkin_reserve.down.sql")
 	up78, _ := os.ReadFile("../../db/migrations/000078_table_booking_walkin_reserve.up.sql")
 	down77, _ := os.ReadFile("../../db/migrations/000077_table_booking_reviews.down.sql")
 	up77, _ := os.ReadFile("../../db/migrations/000077_table_booking_reviews.up.sql")
 	db.Exec(`CREATE TABLE IF NOT EXISTS shop_details (id varchar(32) primary key, shop_name text, city text)`)
+	db.Exec(string(down83))
 	db.Exec(string(down81))
 	db.Exec(string(down79))
 	db.Exec(string(down78))
 	db.Exec(string(down77))
 	db.Exec(string(down))
-	for _, m := range [][]byte{up, up77, up78, up79, up81} {
+	for _, m := range [][]byte{up, up77, up78, up79, up81, up83} {
 		if err := db.Exec(string(m)).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -70,6 +75,7 @@ func tbRouter(t *testing.T) (*gin.Engine, *gorm.DB, string, int64) {
 	r := gin.New()
 	as := func(id string) gin.HandlerFunc { return func(c *gin.Context) { c.Set("userId", id) } }
 	r.GET("/avail/:shop_id", h.Availability)
+	r.GET("/config/:shop_id", h.Config)
 	r.POST("/book", as("cust1"), h.Create)
 	r.POST("/book2", as("cust2"), h.Create)
 	r.GET("/mine", as("cust1"), h.MyBookings)
@@ -81,6 +87,8 @@ func tbRouter(t *testing.T) (*gin.Engine, *gorm.DB, string, int64) {
 	r.GET("/reviews/:shop_id", h.ShopReviews)
 	r.POST("/seller/reply/:id", as("owner"), h.SellerReplyReview)
 	r.PUT("/seller/templates", as("owner"), h.SellerPutTemplates)
+	r.GET("/seller/settings", as("owner"), h.SellerGetSettings)
+	r.PUT("/seller/settings", as("owner"), h.SellerPutSettings)
 	return r, db, shop, slot
 }
 
@@ -205,5 +213,97 @@ func TestTableBookingHTTP_Flow(t *testing.T) {
 	rid := fmt.Sprint(int64(rv["data"].(map[string]any)["id"].(float64)))
 	if code, res := call(r, "POST", "/seller/reply/"+rid, map[string]any{"reply": "Thank you, Asha!"}, nil); code != 200 {
 		t.Fatalf("reply = %d %v", code, res)
+	}
+}
+
+// The seller app's Booking mode section: every value it can send is saved,
+// read back, and bad values are refused with a message.
+func TestTableBookingHTTP_BookingMode(t *testing.T) {
+	r, db, shop, _ := tbRouter(t)
+	tablebooking.New(db).SetAllowed(context.Background(), shop, true, "admin")
+	put := func(mode string, grace, reserve int) (int, map[string]any) {
+		return call(r, "PUT", "/seller/settings", map[string]any{
+			"booking_mode": mode, "grace_minutes": grace, "walk_in_reserve_pct": reserve, "timezone": "Asia/Kolkata",
+		}, nil)
+	}
+	for _, mode := range []string{"manual", "instant"} {
+		for _, grace := range []int{10, 15, 20} {
+			for _, reserve := range []int{0, 10, 20, 30} {
+				if code, res := put(mode, grace, reserve); code != 200 {
+					t.Fatalf("put %s/%d/%d = %d %v", mode, grace, reserve, code, res)
+				}
+				_, got := call(r, "GET", "/seller/settings", nil, nil)
+				d := got["data"].(map[string]any)
+				if d["booking_mode"] != mode || int(d["grace_minutes"].(float64)) != grace ||
+					int(d["walk_in_reserve_pct"].(float64)) != reserve {
+					t.Fatalf("read back %v after %s/%d/%d", d, mode, grace, reserve)
+				}
+			}
+		}
+	}
+	for _, bad := range []struct {
+		mode           string
+		grace, reserve int
+	}{{"auto", 15, 0}, {"instant", 2, 0}, {"instant", 45, 0}, {"instant", 15, 90}} {
+		if code, res := put(bad.mode, bad.grace, bad.reserve); code != 400 {
+			t.Fatalf("bad %+v = %d %v", bad, code, res)
+		}
+	}
+}
+
+// The restaurant-status switch: pausing stops new online bookings at once,
+// an older app that omits the field never flips it, and resuming reopens.
+func TestTableBookingHTTP_PauseRestaurant(t *testing.T) {
+	r, db, shop, slot := tbRouter(t)
+	tablebooking.New(db).SetAllowed(context.Background(), shop, true, "admin")
+	base := map[string]any{"booking_mode": "instant", "grace_minutes": 15, "walk_in_reserve_pct": 0, "timezone": "Asia/Kolkata"}
+	with := func(accepting any) map[string]any {
+		m := map[string]any{}
+		for k, v := range base {
+			m[k] = v
+		}
+		if accepting != nil {
+			m["accepting_bookings"] = accepting
+		}
+		return m
+	}
+	enabled := func() bool {
+		_, res := call(r, "GET", "/config/"+shop, nil, nil)
+		return res["data"].(map[string]any)["enabled"] == true
+	}
+	book := func(key string) int {
+		code, res := call(r, "POST", "/book", map[string]any{"shop_id": shop, "slot_id": slot, "party_size": 2, "name": "Asha", "phone": "9876543210"}, map[string]string{"Idempotency-Key": key + shop})
+		if code != 201 && res["error"].(map[string]any)["code"] != "NOT_AVAILABLE" {
+			t.Fatalf("unexpected refusal %v", res)
+		}
+		return code
+	}
+	if !enabled() {
+		t.Fatal("a restaurant that never touched the switch must be open")
+	}
+	if code, res := call(r, "PUT", "/seller/settings", with(false), nil); code != 200 || res["data"].(map[string]any)["accepting_bookings"] != false {
+		t.Fatalf("pause = %d %v", code, res)
+	}
+	if enabled() {
+		t.Fatal("paused restaurant still shows as bookable")
+	}
+	if code, _ := call(r, "GET", "/avail/"+shop+"?date=2026-12-17&party=2", nil, nil); code != 404 {
+		t.Fatalf("availability while paused = %d", code)
+	}
+	if code := book("paused-"); code != 400 {
+		t.Fatalf("booking while paused = %d", code)
+	}
+	// Changing another setting without the field leaves it paused.
+	if code, _ := call(r, "PUT", "/seller/settings", with(nil), nil); code != 200 {
+		t.Fatal("put without the field failed")
+	}
+	if enabled() {
+		t.Fatal("an update without the field reopened the restaurant")
+	}
+	if code, _ := call(r, "PUT", "/seller/settings", with(true), nil); code != 200 || !enabled() {
+		t.Fatal("resume did not reopen")
+	}
+	if code := book("open-"); code != 201 {
+		t.Fatalf("booking after resume = %d", code)
 	}
 }

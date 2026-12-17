@@ -79,6 +79,10 @@ func (h *TableBookingHandler) Config(c *gin.Context) {
 		tbFail(c, err)
 		return
 	}
+	if !st.Accepting() { // paused by the restaurant: same as "not available"
+		tbOK(c, gin.H{"enabled": false})
+		return
+	}
 	tbOK(c, gin.H{
 		"enabled": true, "booking_mode": st.BookingMode, "timezone": st.Timezone,
 		"min_party": tablebooking.MinParty, "max_party": tablebooking.MaxParty,
@@ -92,6 +96,10 @@ func (h *TableBookingHandler) requireShop(c *gin.Context) (string, bool) {
 	shop := c.Param("shop_id")
 	if !h.svc.Allowed(c.Request.Context(), shop) {
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": tablebooking.CodeNotAvailable, "message": "Table booking is not available at this restaurant"}})
+		return "", false
+	}
+	if !h.svc.Accepting(c.Request.Context(), shop) {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": tablebooking.CodeNotAvailable, "message": "This restaurant is not taking bookings right now"}})
 		return "", false
 	}
 	return shop, true
