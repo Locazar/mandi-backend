@@ -2,6 +2,8 @@ package tablebooking
 
 import (
 	"context"
+
+	"github.com/rohit221990/mandi-backend/pkg/service/shopfeatures"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -65,6 +67,9 @@ func (s *Service) CreateReview(ctx context.Context, bookingID int64, customerID 
 	if customerID == "" || b.CustomerID != customerID {
 		return nil, newErr(CodeNotFound, "Booking not found")
 	}
+	if !s.feature(ctx, b.ShopID, shopfeatures.TableReviews) {
+		return nil, newErr(CodeFeatureDisabled, "This restaurant is not taking reviews")
+	}
 	if b.Status != StatusCompleted {
 		return nil, newErr(CodeInvalidTransition, "You can review a table after your visit")
 	}
@@ -96,6 +101,9 @@ func (s *Service) ShopReviews(ctx context.Context, shopID string, limit, offset 
 		offset = 0
 	}
 	sum := ReviewSummary{Breakdown: map[int]int{1: 0, 2: 0, 3: 0, 4: 0, 5: 0}}
+	if !s.feature(ctx, shopID, shopfeatures.TableReviews) {
+		return sum, []Review{}, nil // not part of this restaurant's plan: nothing to show
+	}
 	var counts []struct {
 		Rating int
 		N      int
@@ -123,6 +131,9 @@ func (s *Service) ShopReviews(ctx context.Context, shopID string, limit, offset 
 
 // ReplyToReview sets the restaurant's reply to a review of its own shop.
 func (s *Service) ReplyToReview(ctx context.Context, reviewID int64, shopID, reply string) (*Review, error) {
+	if err := s.requireFeature(ctx, shopID, shopfeatures.TableReviews, "Guest reviews"); err != nil {
+		return nil, err
+	}
 	reply = strings.TrimSpace(reply)
 	if reply == "" {
 		return nil, newErr(CodeInvalidInput, "Please write a reply")
@@ -155,6 +166,20 @@ func (s *Service) reviewedSet(ctx context.Context, ids []int64) map[int64]bool {
 	s.db.WithContext(ctx).Raw(`SELECT booking_id FROM table_booking_reviews WHERE booking_id IN ?`, ids).Scan(&got)
 	for _, id := range got {
 		out[id] = true
+	}
+	return out
+}
+
+// ReviewsEnabled reports whether the restaurant takes guest reviews.
+func (s *Service) ReviewsEnabled(ctx context.Context, shopID string) bool {
+	return s.feature(ctx, shopID, shopfeatures.TableReviews)
+}
+
+// Features returns which sellable features the shop has, for its own app.
+func (s *Service) Features(ctx context.Context, shopID string) map[string]bool {
+	out := map[string]bool{}
+	for _, f := range shopfeatures.Catalog {
+		out[f.Key] = s.feature(ctx, shopID, f.Key)
 	}
 	return out
 }

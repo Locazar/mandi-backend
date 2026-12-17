@@ -12,6 +12,7 @@ import (
 	"github.com/rohit221990/mandi-backend/pkg/domain"
 	"github.com/rohit221990/mandi-backend/pkg/service/bookingphotos"
 	"github.com/rohit221990/mandi-backend/pkg/service/cloud"
+	"github.com/rohit221990/mandi-backend/pkg/service/shopfeatures"
 	"github.com/rohit221990/mandi-backend/pkg/usecase"
 	"github.com/rohit221990/mandi-backend/pkg/usecase/interfaces"
 	"gorm.io/gorm"
@@ -171,7 +172,10 @@ func (h *BookingPublicHandler) ListShopServices(c *gin.Context) {
 	for _, s := range svcs {
 		ids = append(ids, s.ID)
 	}
-	uploaded, _ := h.photos.List(c.Request.Context(), ids)
+	uploaded := map[string][]bookingphotos.Photo{}
+	if shopfeatures.Enabled(c.Request.Context(), shopID, shopfeatures.ServicePhotos) {
+		uploaded, _ = h.photos.List(c.Request.Context(), ids)
+	}
 	out := make([]publicBookingService, 0, len(svcs))
 	for _, s := range svcs {
 		photos := []string{}

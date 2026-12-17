@@ -39,6 +39,8 @@ func tbRouter(t *testing.T) (*gin.Engine, *gorm.DB, string, int64) {
 	}
 	down, _ := os.ReadFile("../../db/migrations/000075_table_booking.down.sql")
 	up, _ := os.ReadFile("../../db/migrations/000075_table_booking.up.sql")
+	down81, _ := os.ReadFile("../../db/migrations/000081_table_slot_meal.down.sql")
+	up81, _ := os.ReadFile("../../db/migrations/000081_table_slot_meal.up.sql")
 	down79, _ := os.ReadFile("../../db/migrations/000079_table_booking_bill.down.sql")
 	up79, _ := os.ReadFile("../../db/migrations/000079_table_booking_bill.up.sql")
 	down78, _ := os.ReadFile("../../db/migrations/000078_table_booking_walkin_reserve.down.sql")
@@ -46,11 +48,12 @@ func tbRouter(t *testing.T) (*gin.Engine, *gorm.DB, string, int64) {
 	down77, _ := os.ReadFile("../../db/migrations/000077_table_booking_reviews.down.sql")
 	up77, _ := os.ReadFile("../../db/migrations/000077_table_booking_reviews.up.sql")
 	db.Exec(`CREATE TABLE IF NOT EXISTS shop_details (id varchar(32) primary key, shop_name text, city text)`)
+	db.Exec(string(down81))
 	db.Exec(string(down79))
 	db.Exec(string(down78))
 	db.Exec(string(down77))
 	db.Exec(string(down))
-	for _, m := range [][]byte{up, up77, up78, up79} {
+	for _, m := range [][]byte{up, up77, up78, up79, up81} {
 		if err := db.Exec(string(m)).Error; err != nil {
 			t.Fatal(err)
 		}

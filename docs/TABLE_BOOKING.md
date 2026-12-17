@@ -53,7 +53,7 @@ Admin (`/admin/table-booking`, needs `canManageSettings`): `GET shops`, `PUT sho
 
 ## Deploy order
 
-1. Apply migrations `000075_table_booking` (new tables) `000076_table_booking_notifications` (one new column on `table_bookings`, one new table) and `000077_table_booking_reviews` (new table), `000078_table_booking_walkin_reserve` (one new column, default 0 = off) and `000079_table_booking_bill` (one new column).
+1. Apply migrations `000075_table_booking` (new tables) `000076_table_booking_notifications` (one new column on `table_bookings`, one new table) and `000077_table_booking_reviews` (new table), `000078_table_booking_walkin_reserve` (one new column, default 0 = off) `000079_table_booking_bill` (one new column), `000080_booking_service_photos` (new table, appointments) and `000081_table_slot_meal` (one new column; relabels existing windows and slots by the hour they start) and `000082_shop_features` (feature entitlements; shops that already have table booking or appointments keep every feature).
 2. Deploy backend. Nothing is visible until a shop is enabled.
 3. Enable a shop in the admin portal (Configuration → Table Booking), or `PUT /api/admin/table-booking/shops/<shop_id>/access {"allowed":true}`.
 4. Release the seller app and customer web app.
@@ -77,6 +77,14 @@ summaries are claimed with a conditional write, so a restart or second replica n
 WhatsApp/SMS are not wired: the WhatsApp service stays standalone and is not called from here.
 
 Seller pushes carry `route=/table-bookings?date=<booking day>`; the seller app opens the Today screen on that day.
+
+## Sellable features (subscription)
+
+`pkg/service/shopfeatures`: `table_booking`, `table_billing`, `table_reviews`, `table_walkin_reserve`, `service_photos`. A feature is on for a shop when the admin set it for that shop (`shop_feature_overrides`, on or off), otherwise when the shop's active subscription plan includes it (`plan_feature_entitlements`). Plans include nothing until the admin attaches features, so nothing changes by itself; the migration switches on every feature for shops that already had table booking or appointments. The server enforces each one (403 `FEATURE_DISABLED`); `GET /seller/table-booking/features` tells the seller app what to show. Admin: Configuration → Shop Features (`/api/admin/shop-features/*`): per-shop On / Off / Follow plan, and per-plan feature lists. The older Table Booking switch still works and now sets the same overrides. Switching a feature off hides it at once; data is kept and returns when it is switched back on (a saved walk-in reserve simply stops applying while the feature is off).
+
+## Meals
+
+Each time window the seller saves is for one meal (breakfast, lunch, snacks or dinner); every slot it creates carries that meal, and `Slot.meal` / `Booking.meal` return it. In the seller app each meal has a switch and a start and end time (Setup → Meal hours), and a day's availability is one row per meal (pause it, or set its seats, for that day: overrides `pause_meal`, `resume_meal`, `set_meal_capacity`). The customer page shows Meal tabs and only the chosen meal's times; "nearest times" prefer the same meal. When windows change: unbooked future slots are rebuilt, slots that hold bookings but fall outside the new hours stop taking new guests (the bookings stay; `PUT /seller/table-booking/templates` returns `bookings_outside_windows`), and a window that comes back reopens them.
 
 ## Walk-ins, no-shows and waiting
 

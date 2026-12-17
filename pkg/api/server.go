@@ -179,6 +179,7 @@ func NewServerHTTP(authHandler handlerInterface.AuthHandler, middleware mw.Middl
 	// Restaurant table booking (additive; admin-enabled per shop).
 	routes.TableBookingRoutes(engine.Group("/api"), middleware, tableBookingHandler)
 	routes.TableBookingAdminRoutes(engine.Group("/api/admin", middleware.AuthenticateAdmin()), adminHandler, tableBookingHandler)
+	routes.ShopFeatureAdminRoutes(engine.Group("/api/admin", middleware.AuthenticateAdmin()), adminHandler, handler.NewShopFeaturesHandler())
 	routes.EnquiryModeAdminRoutes(engine.Group("/api/admin", middleware.AuthenticateAdmin()), adminHandler, enquiryModeAdminHandler)
 
 	// Public shop-product enquiry — no auth (website visitors submit from shop profile pages)

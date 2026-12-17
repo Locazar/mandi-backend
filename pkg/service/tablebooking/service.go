@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"github.com/rohit221990/mandi-backend/pkg/service/shopfeatures"
 	"math/big"
 	"strings"
 	"time"
@@ -33,15 +34,16 @@ func New(db *gorm.DB) *Service { return &Service{db: db, now: time.Now} }
 func (s *Service) SetClock(now func() time.Time) { s.now = now }
 
 type slotRow struct {
-	ID       int64
-	ShopID   string
-	Date     string
-	Time     string
-	Capacity int
-	Booked   int
-	Held     int
-	Status   string
-	StartsAt time.Time
+	ID         int64
+	ShopID     string
+	Date       string
+	Time       string
+	Capacity   int
+	Booked     int
+	Held       int
+	Status     string
+	StartsAt   time.Time
+	MealPeriod string
 	// ReservePct is the restaurant's walk-in reserve (share of capacity kept
 	// back from online booking).
 	ReservePct int
@@ -67,12 +69,13 @@ func (r slotRow) slot() Slot {
 		avail = 0
 	}
 	return Slot{ID: r.ID, Date: r.Date, Time: r.Time, Capacity: r.Capacity,
-		Booked: r.Booked, Held: r.Held, Status: r.Status, Available: avail}
+		Booked: r.Booked, Held: r.Held, Status: r.Status, Available: avail,
+		Meal: mealOrByTime(r.MealPeriod, r.Time)}
 }
 
 const slotSelect = `
 	SELECT i.id, i.shop_id, i.slot_date::text AS date, to_char(i.slot_time, 'HH24:MI') AS time,
-	       i.capacity, i.booked, i.held, i.status, ` + startsAtSQL + ` AS starts_at,
+	       i.capacity, i.booked, i.held, i.status, i.meal_period, ` + startsAtSQL + ` AS starts_at,
 	       COALESCE(st.walk_in_reserve_pct, 0) AS reserve_pct
 	FROM table_slot_inventory i
 	LEFT JOIN table_booking_settings st ON st.shop_id = i.shop_id`
@@ -90,6 +93,29 @@ func (s *Service) loadSlot(tx *gorm.DB, id int64, lock bool) (*slotRow, error) {
 		return nil, newErr(CodeNotFound, "That time slot does not exist")
 	}
 	return &rows[0], nil
+}
+
+// feature reports whether the shop has a sellable feature (always true when no
+// feature store is installed, as in tests that build the engine alone).
+func (s *Service) feature(ctx context.Context, shopID, key string) bool {
+	return shopfeatures.Enabled(ctx, shopID, key)
+}
+
+// requireFeature is feature as an error the API answers with 403.
+func (s *Service) requireFeature(ctx context.Context, shopID, key, what string) error {
+	if s.feature(ctx, shopID, key) {
+		return nil
+	}
+	return errf(CodeFeatureDisabled, "%s is not part of your plan. Contact Locazar to enable it.", what)
+}
+
+// reserveFor is the walk-in reserve that applies to online guests: the shop's
+// own setting, or none when the feature is off.
+func (s *Service) reserveFor(ctx context.Context, shopID string, pct int) int {
+	if !s.feature(ctx, shopID, shopfeatures.TableWalkInReserve) {
+		return 0
+	}
+	return pct
 }
 
 // GetSettings returns the restaurant's settings, or the defaults.
@@ -117,6 +143,16 @@ func (s *Service) PutSettings(ctx context.Context, in Settings, actor string) er
 	}
 	if in.WalkInReservePct < 0 || in.WalkInReservePct > MaxWalkInReservePct {
 		return errf(CodeInvalidInput, "Keep 0 to %d%% of the seats for walk-ins", MaxWalkInReservePct)
+	}
+	if in.WalkInReservePct > 0 {
+		// Setting a (new) reserve needs the feature; saving other settings with the
+		// value unchanged does not.
+		cur, _ := s.GetSettings(ctx, in.ShopID)
+		if in.WalkInReservePct != cur.WalkInReservePct {
+			if err := s.requireFeature(ctx, in.ShopID, shopfeatures.TableWalkInReserve, "Keeping seats for walk-ins"); err != nil {
+				return err
+			}
+		}
 	}
 	if in.Timezone == "" {
 		in.Timezone = defaultTZ
@@ -230,6 +266,7 @@ type bookingRow struct {
 	LateCancel      bool
 	CreatedAt       time.Time
 	BillAmountMinor *int64
+	MealPeriod      string
 }
 
 func (r bookingRow) booking() Booking {
@@ -237,14 +274,14 @@ func (r bookingRow) booking() Booking {
 		Time: r.Time, StartsAt: r.StartsAt, CustomerName: r.CustomerName, CustomerPhone: r.CustomerPhone,
 		PartySize: r.PartySize, Status: r.Status, SpecialRequest: r.SpecialRequest,
 		Occasion: r.Occasion, Source: r.Source, LateCancel: r.LateCancel, CreatedAt: r.CreatedAt,
-		BillAmountMinor: r.BillAmountMinor}
+		BillAmountMinor: r.BillAmountMinor, Meal: mealOrByTime(r.MealPeriod, r.Time)}
 }
 
 const bookingSelect = `
 	SELECT b.id, b.code, b.shop_id, b.slot_id, i.slot_date::text AS date,
 	       to_char(i.slot_time, 'HH24:MI') AS time, ` + startsAtSQL + ` AS starts_at,
 	       b.customer_id, b.customer_name, b.customer_phone, b.party_size, b.status,
-	       b.special_request, b.occasion, b.source, b.late_cancel, b.created_at, b.bill_amount_minor
+	       b.special_request, b.occasion, b.source, b.late_cancel, b.created_at, b.bill_amount_minor, i.meal_period
 	FROM table_bookings b
 	JOIN table_slot_inventory i ON i.id = b.slot_id
 	LEFT JOIN table_booking_settings st ON st.shop_id = b.shop_id`
@@ -340,7 +377,9 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*Booking, bool, e
 
 		reserve := 0
 		if in.Source == SourceApp {
-			reserve = settings.WalkInReservePct
+			if s.feature(ctx, in.ShopID, shopfeatures.TableWalkInReserve) {
+				reserve = settings.WalkInReservePct
+			}
 		}
 		ok, err := take(tx, in.SlotID, in.PartySize, reserve)
 		if err != nil {
@@ -436,22 +475,27 @@ func (s *Service) alternatives(ctx context.Context, shopID string, near *slotRow
 	if near == nil {
 		return []Slot{}
 	}
+	reserveOn := s.feature(ctx, shopID, shopfeatures.TableWalkInReserve)
 	var rows []slotRow
 	err := s.db.WithContext(ctx).Raw(slotSelect+`
 		WHERE i.shop_id = ? AND i.status = 'open' AND i.id <> ?
-		  AND i.capacity - (i.capacity * COALESCE(st.walk_in_reserve_pct, 0) / 100) - i.booked - i.held >= ?
+		  AND i.capacity - (i.capacity * (CASE WHEN ? THEN COALESCE(st.walk_in_reserve_pct, 0) ELSE 0 END) / 100) - i.booked - i.held >= ?
 		  AND `+startsAtSQL+` >= ?
 		  AND `+startsAtSQL+` <= ?
-		ORDER BY ABS(EXTRACT(EPOCH FROM (`+startsAtSQL+` - ?::timestamptz))) ASC
+		ORDER BY (CASE WHEN i.meal_period = ? THEN 0 ELSE 1 END) ASC,
+		         ABS(EXTRACT(EPOCH FROM (`+startsAtSQL+` - ?::timestamptz))) ASC
 		LIMIT 3`,
-		shopID, near.ID, party,
+		shopID, near.ID, reserveOn, party,
 		s.now().Add(MinNoticeMinutes*time.Minute), s.now().Add(MaxAdvanceDays*24*time.Hour),
-		near.StartsAt).Scan(&rows).Error
+		near.MealPeriod, near.StartsAt).Scan(&rows).Error
 	if err != nil {
 		return []Slot{}
 	}
 	out := make([]Slot, 0, len(rows))
 	for _, r := range rows {
+		if !reserveOn {
+			r.ReservePct = 0
+		}
 		out = append(out, r.customerSlot())
 	}
 	return out
@@ -465,20 +509,24 @@ func (s *Service) Availability(ctx context.Context, shopID, date string, party i
 	if _, err := time.Parse("2006-01-02", date); err != nil {
 		return nil, newErr(CodeInvalidInput, "Date must look like 2026-12-31")
 	}
+	reserveOn := s.feature(ctx, shopID, shopfeatures.TableWalkInReserve)
 	var rows []slotRow
 	err := s.db.WithContext(ctx).Raw(slotSelect+`
 		WHERE i.shop_id = ? AND i.slot_date = ?::date AND i.status = 'open'
-		  AND i.capacity - (i.capacity * COALESCE(st.walk_in_reserve_pct, 0) / 100) - i.booked - i.held >= ?
+		  AND i.capacity - (i.capacity * (CASE WHEN ? THEN COALESCE(st.walk_in_reserve_pct, 0) ELSE 0 END) / 100) - i.booked - i.held >= ?
 		  AND `+startsAtSQL+` >= ?
 		  AND `+startsAtSQL+` <= ?
 		ORDER BY i.slot_time`,
-		shopID, date, party, s.now().Add(MinNoticeMinutes*time.Minute),
+		shopID, date, reserveOn, party, s.now().Add(MinNoticeMinutes*time.Minute),
 		s.now().Add(MaxAdvanceDays*24*time.Hour)).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
 	out := make([]Slot, 0, len(rows))
 	for _, r := range rows {
+		if !reserveOn {
+			r.ReservePct = 0
+		}
 		out = append(out, r.customerSlot())
 	}
 	return out, nil
@@ -495,9 +543,9 @@ func (s *Service) OpenDates(ctx context.Context, shopID string, party int) ([]st
 		SELECT DISTINCT i.slot_date::text
 		FROM table_slot_inventory i
 		LEFT JOIN table_booking_settings st ON st.shop_id = i.shop_id
-		WHERE i.shop_id = ? AND i.status = 'open' AND i.capacity - (i.capacity * COALESCE(st.walk_in_reserve_pct, 0) / 100) - i.booked - i.held >= ?
+		WHERE i.shop_id = ? AND i.status = 'open' AND i.capacity - (i.capacity * (CASE WHEN ? THEN COALESCE(st.walk_in_reserve_pct, 0) ELSE 0 END) / 100) - i.booked - i.held >= ?
 		  AND `+startsAtSQL+` >= ? AND `+startsAtSQL+` <= ?
-		ORDER BY 1`, shopID, party, s.now().Add(MinNoticeMinutes*time.Minute),
+		ORDER BY 1`, shopID, s.feature(ctx, shopID, shopfeatures.TableWalkInReserve), party, s.now().Add(MinNoticeMinutes*time.Minute),
 		s.now().Add(MaxAdvanceDays*24*time.Hour)).Scan(&dates).Error
 	if dates == nil {
 		dates = []string{}
@@ -633,7 +681,7 @@ func (s *Service) Modify(ctx context.Context, bookingID int64, customerID string
 		if newSlotID == oldSlot {
 			switch delta := newParty - oldParty; {
 			case delta > 0:
-				ok, err := take(tx, newSlotID, delta, sl.ReservePct)
+				ok, err := take(tx, newSlotID, delta, s.reserveFor(ctx, shop, sl.ReservePct))
 				if err != nil {
 					return err
 				}
@@ -646,7 +694,7 @@ func (s *Service) Modify(ctx context.Context, bookingID int64, customerID string
 				}
 			}
 		} else {
-			ok, err := take(tx, newSlotID, newParty, sl.ReservePct)
+			ok, err := take(tx, newSlotID, newParty, s.reserveFor(ctx, shop, sl.ReservePct))
 			if err != nil {
 				return err
 			}

@@ -34,6 +34,16 @@ func testDB(t *testing.T) *gorm.DB {
 	if err76 != nil {
 		t.Fatal(err76)
 	}
+	down82, _ := os.ReadFile("../../db/migrations/000082_shop_features.down.sql")
+	up82, err82 := os.ReadFile("../../db/migrations/000082_shop_features.up.sql")
+	if err82 != nil {
+		t.Fatal(err82)
+	}
+	down81, _ := os.ReadFile("../../db/migrations/000081_table_slot_meal.down.sql")
+	up81, err81 := os.ReadFile("../../db/migrations/000081_table_slot_meal.up.sql")
+	if err81 != nil {
+		t.Fatal(err81)
+	}
 	down79, _ := os.ReadFile("../../db/migrations/000079_table_booking_bill.down.sql")
 	up79, err79 := os.ReadFile("../../db/migrations/000079_table_booking_bill.up.sql")
 	if err79 != nil {
@@ -55,7 +65,10 @@ func testDB(t *testing.T) *gorm.DB {
 	}
 	for _, q := range []string{
 		`CREATE TABLE IF NOT EXISTS shop_details (id varchar(32) primary key, shop_name text, city text)`,
-		string(down79), string(down78), string(down77), string(down76), string(down), string(up), string(up76), string(up77), string(up78), string(up79),
+		`ALTER TABLE shop_details ADD COLUMN IF NOT EXISTS admin_id varchar(32)`,
+		`CREATE TABLE IF NOT EXISTS subscription_plans (id varchar(32) primary key, name text)`,
+		`CREATE TABLE IF NOT EXISTS user_subscriptions (id varchar(32) primary key, user_id varchar(32), plan_id varchar(32), is_active boolean, start_date timestamptz, end_date timestamptz)`,
+		string(down82), string(down81), string(down79), string(down78), string(down77), string(down76), string(down), string(up), string(up76), string(up77), string(up78), string(up79), string(up81), string(up82),
 	} {
 		if err := db.Exec(q).Error; err != nil {
 			t.Fatalf("%v", err)

@@ -32,6 +32,7 @@ func TableBookingRoutes(api *gin.RouterGroup, mw middleware.Middleware, h *handl
 	sel := api.Group("/seller/table-booking", mw.AuthenticateAdmin())
 	{
 		sel.GET("/access", h.SellerAccess)
+		sel.GET("/features", h.SellerFeatures)
 		sel.GET("/settings", h.SellerGetSettings)
 		sel.PUT("/settings", h.SellerPutSettings)
 		sel.GET("/templates", h.SellerGetTemplates)
@@ -54,5 +55,18 @@ func TableBookingAdminRoutes(api *gin.RouterGroup, adminHandler handlerInterface
 	{
 		grp.GET("/shops", h.AdminListShops)
 		grp.PUT("/shops/:shop_id/access", h.AdminSetAccess)
+	}
+}
+
+// ShopFeatureAdminRoutes registers the admin's feature controls: the catalog,
+// per-plan features and per-shop overrides.
+func ShopFeatureAdminRoutes(api *gin.RouterGroup, adminHandler handlerInterface.AdminHandler, h *handler.ShopFeaturesHandler) {
+	grp := api.Group("/shop-features", adminHandler.RequirePermission(domain.PermCanManageSettings))
+	{
+		grp.GET("/catalog", h.Catalog)
+		grp.GET("/shops", h.Shops)
+		grp.PUT("/shops/:shop_id/:key", h.SetShopFeature)
+		grp.GET("/plans", h.Plans)
+		grp.PUT("/plans/:plan_id", h.SetPlanFeatures)
 	}
 }

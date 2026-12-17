@@ -3,6 +3,7 @@ package tablebooking
 import (
 	"context"
 	"fmt"
+	"github.com/rohit221990/mandi-backend/pkg/service/shopfeatures"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +26,11 @@ type accessEntry struct {
 func (s *Service) Allowed(ctx context.Context, shopID string) bool {
 	if shopID == "" {
 		return false
+	}
+	// With feature entitlements installed they decide: the admin's choice for
+	// the shop, else the subscription plan.
+	if shopfeatures.Installed() {
+		return shopfeatures.Enabled(ctx, shopID, shopfeatures.TableBooking)
 	}
 	accessMu.Lock()
 	e, ok := accessCache[shopID]
@@ -54,6 +60,20 @@ func (s *Service) SetAllowed(ctx context.Context, shopID string, allowed bool, b
 	delete(accessCache, shopID)
 	accessMu.Unlock()
 	if err == nil {
+		// Table booking is a feature like the others; the admin's switch is its
+		// override for this shop. Turning it on also gives the rest of the
+		// restaurant features, as before features could be sold apart.
+		if st := shopfeatures.Default(); st != nil {
+			for _, k := range []string{shopfeatures.TableBooking, shopfeatures.TableBilling, shopfeatures.TableReviews, shopfeatures.TableWalkInReserve} {
+				if !allowed && k != shopfeatures.TableBooking {
+					continue
+				}
+				v := allowed
+				if e := st.SetOverride(ctx, shopID, k, &v, by); e != nil {
+					err = e
+				}
+			}
+		}
 		s.audit(ctx, by, "access.set", "shop", shopID, nil, map[string]bool{"allowed": allowed})
 	}
 	return err
@@ -190,10 +210,19 @@ func (s *Service) MyBookings(ctx context.Context, customerID, which string) ([]B
 		ids = append(ids, r.ID)
 	}
 	reviewed := s.reviewedSet(ctx, ids)
+	canReview := map[string]bool{}
 	out := make([]Booking, 0, len(rows))
 	for _, r := range rows {
 		b := r.booking()
 		b.Reviewed = reviewed[r.ID]
+		if r.Status == StatusCompleted && !b.Reviewed {
+			on, known := canReview[r.ShopID]
+			if !known {
+				on = s.ReviewsEnabled(ctx, r.ShopID)
+				canReview[r.ShopID] = on
+			}
+			b.CanReview = on
+		}
 		out = append(out, b)
 	}
 	return out, nil
@@ -249,6 +278,9 @@ func (s *Service) Report(ctx context.Context, shopID, from, to string) ([]DayRep
 // while the guests are seated or after the visit is completed, and corrected
 // later; amountMinor is in paise.
 func (s *Service) SetBill(ctx context.Context, bookingID int64, shopID string, amountMinor int64, actor string) (*Booking, error) {
+	if err := s.requireFeature(ctx, shopID, shopfeatures.TableBilling, "Billing"); err != nil {
+		return nil, err
+	}
 	if amountMinor <= 0 || amountMinor > MaxBillMinor {
 		return nil, newErr(CodeInvalidInput, "Enter the bill amount, up to ₹10,00,000")
 	}

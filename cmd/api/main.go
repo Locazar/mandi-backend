@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"github.com/rohit221990/mandi-backend/pkg/api/handler/request"
+	"github.com/rohit221990/mandi-backend/pkg/service/shopfeatures"
 	"github.com/rohit221990/mandi-backend/pkg/service/tablebooking"
 	"log"
 	"net/http"
@@ -76,6 +77,8 @@ func main() {
 	// and no app release needed. Throttled to one write per user per 15 minutes
 	// and executed after the response, so it adds nothing to request latency.
 	presence.Init(dbConn)
+	// Sellable features: the admin's per-shop choices and subscription plans.
+	shopfeatures.SetDefault(shopfeatures.New(dbConn))
 
 	server, err := di.InitializeApi(cfg)
 	if err != nil {

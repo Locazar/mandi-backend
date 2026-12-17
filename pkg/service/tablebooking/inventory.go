@@ -19,6 +19,40 @@ func parseHM(s string) (int, error) {
 	return t.Hour()*60 + t.Minute(), nil
 }
 
+// mealSQL is a slot's meal in SQL: its stored label, or the one its hour
+// implies for rows that predate meals (matches mealByHour).
+const mealSQL = `(CASE WHEN meal_period IN ('breakfast','lunch','snacks','dinner') THEN meal_period
+	WHEN EXTRACT(HOUR FROM slot_time) < 11 THEN 'breakfast'
+	WHEN EXTRACT(HOUR FROM slot_time) < 16 THEN 'lunch' ELSE 'dinner' END)`
+
+// Meals a restaurant can run windows for.
+var validMeals = map[string]bool{"breakfast": true, "lunch": true, "snacks": true, "dinner": true}
+
+// mealByHour is the meal a time of day belongs to when nothing says otherwise.
+func mealByHour(hhmm string) string {
+	h := 12
+	if len(hhmm) >= 2 {
+		fmt.Sscanf(hhmm[:2], "%d", &h)
+	}
+	switch {
+	case h < 11:
+		return "breakfast"
+	case h < 16:
+		return "lunch"
+	default:
+		return "dinner"
+	}
+}
+
+// mealOrByTime returns the stored meal, or the one the hour implies for rows
+// that predate meals.
+func mealOrByTime(meal, hhmm string) string {
+	if validMeals[meal] {
+		return meal
+	}
+	return mealByHour(hhmm)
+}
+
 func fmtHM(min int) string { return fmt.Sprintf("%02d:%02d", min/60, min%60) }
 
 // ListTemplates returns the restaurant's slot templates.
@@ -98,8 +132,12 @@ func (s *Service) PutTemplates(ctx context.Context, shopID string, tpls []Templa
 		if _, _, err := validateTemplate(tpls[i]); err != nil {
 			return err
 		}
+		tpls[i].MealPeriod = strings.ToLower(strings.TrimSpace(tpls[i].MealPeriod))
 		if tpls[i].MealPeriod == "" {
-			tpls[i].MealPeriod = "dinner"
+			tpls[i].MealPeriod = mealByHour(tpls[i].StartTime)
+		}
+		if !validMeals[tpls[i].MealPeriod] {
+			return newErr(CodeInvalidInput, "Choose breakfast, lunch, snacks or dinner for each time window")
 		}
 	}
 	before, _ := s.ListTemplates(ctx, shopID)
@@ -131,8 +169,124 @@ func (s *Service) PutTemplates(ctx context.Context, shopID string, tpls []Templa
 		return err
 	}
 	s.audit(ctx, actor, "templates.replace", "shop", shopID, before, tpls)
-	_, err = s.GenerateInventory(ctx, shopID, InventoryDays)
-	return err
+	if _, err = s.GenerateInventory(ctx, shopID, InventoryDays); err != nil {
+		return err
+	}
+	return s.applyWindows(ctx, shopID, tpls)
+}
+
+// windowAt reports which template (if any) puts a slot at minute-of-day m on
+// weekday dow.
+func windowAt(tpls []Template, dow, m int) (Template, bool) {
+	var hit Template
+	found := false
+	for _, t := range tpls {
+		on := false
+		for _, x := range t.DaysOfWeek {
+			if x == dow {
+				on = true
+			}
+		}
+		if !on {
+			continue
+		}
+		st, _ := parseHM(t.StartTime)
+		en, _ := parseHM(t.EndTime)
+		step := t.SlotMinutes + t.BufferMinutes
+		if step > 0 && m >= st && m < en && (m-st)%step == 0 {
+			hit, found = t, true // the later window wins, as in generation
+		}
+	}
+	return hit, found
+}
+
+// applyWindows brings future slots that already hold bookings in line with the
+// new windows: their meal label follows the window, a slot that no window
+// covers any more stops taking new guests (the guests already booked keep
+// their table), and a slot a window covers again gets its seats back.
+func (s *Service) applyWindows(ctx context.Context, shopID string, tpls []Template) error {
+	type row struct {
+		ID       int64
+		Date     string
+		Time     string
+		Capacity int
+		Booked   int
+		Held     int
+		Meal     string
+	}
+	var rows []row
+	if err := s.db.WithContext(ctx).Raw(`
+		SELECT id, slot_date::text AS date, to_char(slot_time,'HH24:MI') AS time, capacity, booked, held,
+		       meal_period AS meal
+		FROM table_slot_inventory WHERE shop_id = ? AND slot_date >= ?::date`,
+		shopID, s.localToday(ctx, shopID)).Scan(&rows).Error; err != nil {
+		return err
+	}
+	for _, r := range rows {
+		day, err := time.Parse("2006-01-02", r.Date)
+		if err != nil {
+			continue
+		}
+		m, _ := parseHM(r.Time)
+		t, covered := windowAt(tpls, int(day.Weekday()), m)
+		used := r.Booked + r.Held
+		switch {
+		case covered:
+			capacity := r.Capacity
+			// A slot that was shrunk to its bookings when its window was removed
+			// is opened up again with the window.
+			if used > 0 && r.Capacity == used && t.CoversPerSlot > r.Capacity {
+				capacity = t.CoversPerSlot
+			}
+			if t.MealPeriod != r.Meal || capacity != r.Capacity {
+				if err := s.db.WithContext(ctx).Exec(
+					`UPDATE table_slot_inventory SET meal_period = ?, capacity = ? WHERE id = ?`,
+					t.MealPeriod, capacity, r.ID).Error; err != nil {
+					return err
+				}
+			}
+		case used > 0 && r.Capacity > used:
+			if err := s.db.WithContext(ctx).Exec(
+				`UPDATE table_slot_inventory SET capacity = ? WHERE id = ?`, used, r.ID).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// BookingsOutsideWindows counts live bookings on future slots that no window
+// covers (they keep their table; the restaurant should know).
+func (s *Service) BookingsOutsideWindows(ctx context.Context, shopID string) (int, error) {
+	tpls, err := s.ListTemplates(ctx, shopID)
+	if err != nil {
+		return 0, err
+	}
+	var rows []struct {
+		Date string
+		Time string
+		N    int
+	}
+	if err := s.db.WithContext(ctx).Raw(`
+		SELECT i.slot_date::text AS date, to_char(i.slot_time,'HH24:MI') AS time, COUNT(b.id) AS n
+		FROM table_slot_inventory i JOIN table_bookings b ON b.slot_id = i.id
+		WHERE i.shop_id = ? AND i.slot_date >= ?::date
+		  AND b.status IN ('PENDING_SELLER','CONFIRMED','ARRIVED','SEATED')
+		GROUP BY 1, 2`, shopID, s.localToday(ctx, shopID)).Scan(&rows).Error; err != nil {
+		return 0, err
+	}
+	total := 0
+	for _, r := range rows {
+		day, err := time.Parse("2006-01-02", r.Date)
+		if err != nil {
+			continue
+		}
+		m, _ := parseHM(r.Time)
+		if _, ok := windowAt(tpls, int(day.Weekday()), m); !ok {
+			total += r.N
+		}
+	}
+	return total, nil
 }
 
 func (s *Service) loc(ctx context.Context, shopID string) *time.Location {
@@ -179,6 +333,7 @@ func (s *Service) GenerateInventory(ctx context.Context, shopID string, days int
 			dateStr := day.Format("2006-01-02")
 			var times []int
 			caps := map[int]int{}
+			meals := map[int]string{}
 			for _, t := range tpls {
 				onDay := false
 				for _, x := range t.DaysOfWeek {
@@ -198,15 +353,16 @@ func (s *Service) GenerateInventory(ctx context.Context, shopID string, days int
 						times = append(times, m)
 					}
 					caps[m] = t.CoversPerSlot
+					meals[m] = t.MealPeriod
 				}
 			}
 			sort.Ints(times)
 			for _, m := range times {
 				res := s.db.WithContext(ctx).Exec(`
-					INSERT INTO table_slot_inventory (shop_id, slot_date, slot_time, capacity)
-					VALUES (?, ?::date, ?::time, ?)
+					INSERT INTO table_slot_inventory (shop_id, slot_date, slot_time, capacity, meal_period)
+					VALUES (?, ?::date, ?::time, ?, ?)
 					ON CONFLICT (shop_id, slot_date, slot_time) DO NOTHING`,
-					shop, dateStr, fmtHM(m), caps[m])
+					shop, dateStr, fmtHM(m), caps[m], mealOrByTime(meals[m], fmtHM(m)))
 				if res.Error != nil {
 					return created, res.Error
 				}
@@ -221,10 +377,12 @@ func (s *Service) GenerateInventory(ctx context.Context, shopID string, days int
 
 // Override is one availability change.
 type Override struct {
-	Type     string `json:"type"` // pause_slot | resume_slot | block_date | unblock_date | set_capacity
+	Type     string `json:"type"` // pause_slot | resume_slot | block_date | unblock_date | set_capacity | pause_meal | resume_meal | set_meal_capacity
 	SlotID   int64  `json:"slot_id,omitempty"`
 	Date     string `json:"date,omitempty"`
 	Capacity int    `json:"capacity,omitempty"`
+	// Meal (with Date) addresses every slot of one meal on that day.
+	Meal string `json:"meal,omitempty"`
 }
 
 // ApplyOverride updates inventory rows directly and records it in the audit
@@ -247,6 +405,65 @@ func (s *Service) ApplyOverride(ctx context.Context, shopID string, o Override, 
 			return newErr(CodeNotFound, "That time slot was not found")
 		}
 		s.audit(ctx, actor, "override."+o.Type, "slot", fmt.Sprint(o.SlotID), nil, o)
+	case "pause_meal", "resume_meal":
+		if _, err := time.Parse("2006-01-02", o.Date); err != nil {
+			return newErr(CodeInvalidInput, "Date must look like 2026-12-31")
+		}
+		if !validMeals[o.Meal] {
+			return newErr(CodeInvalidInput, "Choose breakfast, lunch, snacks or dinner")
+		}
+		status := "paused"
+		if o.Type == "resume_meal" {
+			status = "open"
+		}
+		// Slots the guest-facing label puts in this meal, including older rows
+		// that have no label and follow the hour.
+		res := s.db.WithContext(ctx).Exec(`
+			UPDATE table_slot_inventory SET status = ?, version = version + 1
+			WHERE shop_id = ? AND slot_date = ?::date AND status IN ('open','paused')
+			  AND `+mealSQL+` = ?`, status, shopID, o.Date, o.Meal)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return newErr(CodeNotFound, "There are no times for that meal on this day")
+		}
+		s.audit(ctx, actor, "override."+o.Type, "meal", o.Date+"/"+o.Meal, nil, o)
+	case "set_meal_capacity":
+		if _, err := time.Parse("2006-01-02", o.Date); err != nil {
+			return newErr(CodeInvalidInput, "Date must look like 2026-12-31")
+		}
+		if !validMeals[o.Meal] {
+			return newErr(CodeInvalidInput, "Choose breakfast, lunch, snacks or dinner")
+		}
+		if o.Capacity < 0 || o.Capacity > 500 {
+			return newErr(CodeInvalidInput, "Seats must be between 0 and 500")
+		}
+		return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			var most, n int
+			if err := tx.Raw(`
+				SELECT COALESCE(MAX(booked + held), 0), COUNT(*) FROM table_slot_inventory
+				WHERE shop_id = ? AND slot_date = ?::date AND `+mealSQL+` = ?`,
+				shopID, o.Date, o.Meal).Row().Scan(&most, &n); err != nil {
+				return err
+			}
+			if n == 0 {
+				return newErr(CodeNotFound, "There are no times for that meal on this day")
+			}
+			if o.Capacity < most {
+				e := errf(CodeCapacityBelowBooks, "%d seats are already booked at one of these times, so it cannot go below that", most)
+				e.Details = map[string]int{"booked": most}
+				return e
+			}
+			if err := tx.Exec(`
+				UPDATE table_slot_inventory SET capacity = ?, version = version + 1
+				WHERE shop_id = ? AND slot_date = ?::date AND `+mealSQL+` = ?`,
+				o.Capacity, shopID, o.Date, o.Meal).Error; err != nil {
+				return err
+			}
+			s.audit(ctx, actor, "override.set_meal_capacity", "meal", o.Date+"/"+o.Meal, nil, o)
+			return nil
+		})
 	case "block_date", "unblock_date":
 		if _, err := time.Parse("2006-01-02", o.Date); err != nil {
 			return newErr(CodeInvalidInput, "Date must look like 2026-12-31")

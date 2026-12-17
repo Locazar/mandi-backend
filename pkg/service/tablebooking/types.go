@@ -68,6 +68,7 @@ const (
 	CodeNotFound           = "NOT_FOUND"
 	CodeInvalidInput       = "INVALID_INPUT"
 	CodeForbidden          = "FORBIDDEN"
+	CodeFeatureDisabled    = "FEATURE_DISABLED"
 	CodeNotAvailable       = "NOT_AVAILABLE"
 	CodeCapacityBelowBooks = "CAPACITY_BELOW_BOOKED"
 	CodeConflict           = "CONFLICT"
@@ -97,6 +98,8 @@ type Slot struct {
 	Held      int    `json:"held"`
 	Status    string `json:"status"`
 	Available int    `json:"available"`
+	// Meal is breakfast, lunch or dinner, from the restaurant's own windows.
+	Meal string `json:"meal"`
 }
 
 // Settings are a restaurant's booking preferences.
@@ -142,6 +145,11 @@ type Booking struct {
 	CreatedAt      time.Time `json:"created_at"`
 	// BillAmountMinor is what the restaurant billed, in paise (seller view).
 	BillAmountMinor *int64 `json:"bill_amount_minor,omitempty"`
+	// Meal is the meal of the booked slot (breakfast, lunch or dinner).
+	Meal string `json:"meal"`
+	// CanReview is set on a customer's own list: a finished visit they can
+	// still review, at a restaurant that takes reviews.
+	CanReview bool `json:"can_review"`
 	// Reviewed is set on a customer's own list: they already reviewed this visit.
 	Reviewed bool `json:"reviewed,omitempty"`
 	// Seller-view extras.

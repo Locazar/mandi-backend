@@ -36,6 +36,8 @@ func tbFail(c *gin.Context, err error) {
 	switch te.Code {
 	case tablebooking.CodeSlotFull, tablebooking.CodeInvalidTransition, tablebooking.CodeConflict, tablebooking.CodeCapacityBelowBooks:
 		status = http.StatusConflict
+	case tablebooking.CodeFeatureDisabled:
+		status = http.StatusForbidden
 	case tablebooking.CodeNotFound:
 		status = http.StatusNotFound
 	case tablebooking.CodeForbidden:
@@ -82,6 +84,7 @@ func (h *TableBookingHandler) Config(c *gin.Context) {
 		"min_party": tablebooking.MinParty, "max_party": tablebooking.MaxParty,
 		"advance_days": tablebooking.MaxAdvanceDays, "min_notice_minutes": tablebooking.MinNoticeMinutes,
 		"free_cancel_minutes": tablebooking.FreeCancelMinutes,
+		"reviews_enabled":     h.svc.ReviewsEnabled(c.Request.Context(), shop),
 	})
 }
 
@@ -344,7 +347,9 @@ func (h *TableBookingHandler) SellerPutTemplates(c *gin.Context) {
 		return
 	}
 	t, _ := h.svc.ListTemplates(c.Request.Context(), shop)
-	tbOK(c, gin.H{"templates": t})
+	// Guests already booked outside the new hours keep their table; say how many.
+	outside, _ := h.svc.BookingsOutsideWindows(c.Request.Context(), shop)
+	tbOK(c, gin.H{"templates": t, "bookings_outside_windows": outside})
 }
 
 // SellerSlots lists every slot on a date (all statuses).
@@ -580,13 +585,18 @@ func (h *TableBookingHandler) ShopReviews(c *gin.Context) {
 		tbFail(c, err)
 		return
 	}
-	tbOK(c, gin.H{"summary": sum, "reviews": list})
+	tbOK(c, gin.H{"enabled": h.svc.ReviewsEnabled(c.Request.Context(), c.Param("shop_id")), "summary": sum, "reviews": list})
 }
 
 // SellerReviews lists the reviews of the seller's own restaurant.
 func (h *TableBookingHandler) SellerReviews(c *gin.Context) {
 	shop, ok := h.sellerAllowed(c)
 	if !ok {
+		return
+	}
+	if !h.svc.ReviewsEnabled(c.Request.Context(), shop) {
+		tbFail(c, &tablebooking.Error{Code: tablebooking.CodeFeatureDisabled,
+			Message: "Guest reviews is not part of your plan. Contact Locazar to enable it."})
 		return
 	}
 	limit, offset := reviewPaging(c)
@@ -621,4 +631,14 @@ func (h *TableBookingHandler) SellerReplyReview(c *gin.Context) {
 		return
 	}
 	tbOK(c, r)
+}
+
+// SellerFeatures says which sellable features the seller's shop has, so the
+// app can show only those. The server enforces them regardless.
+func (h *TableBookingHandler) SellerFeatures(c *gin.Context) {
+	shop, ok := h.sellerShop(c)
+	if !ok {
+		return
+	}
+	tbOK(c, gin.H{"features": h.svc.Features(c.Request.Context(), shop)})
 }

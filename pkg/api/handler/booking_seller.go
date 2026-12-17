@@ -15,6 +15,7 @@ import (
 	"github.com/rohit221990/mandi-backend/pkg/service/bookingaccess"
 	"github.com/rohit221990/mandi-backend/pkg/service/bookingphotos"
 	"github.com/rohit221990/mandi-backend/pkg/service/cloud"
+	"github.com/rohit221990/mandi-backend/pkg/service/shopfeatures"
 	"github.com/rohit221990/mandi-backend/pkg/usecase/interfaces"
 )
 
@@ -581,6 +582,11 @@ func (h *BookingSellerHandler) AddServicePhoto(c *gin.Context) {
 	}
 	serviceID := c.Param("id")
 	if !h.ownsService(c, shopID, serviceID) {
+		return
+	}
+	if !shopfeatures.Enabled(c.Request.Context(), shopID, shopfeatures.ServicePhotos) {
+		response.ErrorResponse(c, http.StatusForbidden,
+			"Service photos is not part of your plan. Contact Locazar to enable it.", nil, nil)
 		return
 	}
 	fh, err := c.FormFile("image")
