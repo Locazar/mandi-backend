@@ -34,7 +34,7 @@ func tbFail(c *gin.Context, err error) {
 	}
 	status := http.StatusBadRequest
 	switch te.Code {
-	case tablebooking.CodeSlotFull, tablebooking.CodeInvalidTransition, tablebooking.CodeConflict, tablebooking.CodeCapacityBelowBooks:
+	case tablebooking.CodeSlotFull, tablebooking.CodeInvalidTransition, tablebooking.CodeConflict, tablebooking.CodeCapacityBelowBooks, tablebooking.CodeAlreadyBooked:
 		status = http.StatusConflict
 	case tablebooking.CodeFeatureDisabled:
 		status = http.StatusForbidden

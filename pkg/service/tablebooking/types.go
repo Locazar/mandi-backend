@@ -72,6 +72,7 @@ const (
 	CodeNotAvailable       = "NOT_AVAILABLE"
 	CodeCapacityBelowBooks = "CAPACITY_BELOW_BOOKED"
 	CodeConflict           = "CONFLICT"
+	CodeAlreadyBooked      = "ALREADY_BOOKED_TODAY"
 )
 
 // Error is a coded, client-safe error.
@@ -121,6 +122,10 @@ type Settings struct {
 	// does not send it can never switch a restaurant off.
 	AcceptingBookings *bool `json:"accepting_bookings,omitempty"`
 }
+
+// IsAuto is the "auto" mode: every online booking is confirmed at once, with no
+// seat limit and nothing for the restaurant to accept or decline.
+func (s Settings) IsAuto() bool { return s.BookingMode == "auto" }
 
 // Accepting reports whether new online bookings are being taken.
 func (s Settings) Accepting() bool { return s.AcceptingBookings == nil || *s.AcceptingBookings }

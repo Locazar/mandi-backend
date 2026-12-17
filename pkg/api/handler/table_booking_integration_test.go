@@ -45,6 +45,8 @@ func tbRouter(t *testing.T) (*gin.Engine, *gorm.DB, string, int64) {
 	up81, _ := os.ReadFile("../../db/migrations/000081_table_slot_meal.up.sql")
 	down79, _ := os.ReadFile("../../db/migrations/000079_table_booking_bill.down.sql")
 	up79, _ := os.ReadFile("../../db/migrations/000079_table_booking_bill.up.sql")
+	down84, _ := os.ReadFile("../../db/migrations/000084_table_booking_auto_mode.down.sql")
+	up84, _ := os.ReadFile("../../db/migrations/000084_table_booking_auto_mode.up.sql")
 	down83, _ := os.ReadFile("../../db/migrations/000083_table_booking_accepting.down.sql")
 	up83, _ := os.ReadFile("../../db/migrations/000083_table_booking_accepting.up.sql")
 	down78, _ := os.ReadFile("../../db/migrations/000078_table_booking_walkin_reserve.down.sql")
@@ -52,13 +54,14 @@ func tbRouter(t *testing.T) (*gin.Engine, *gorm.DB, string, int64) {
 	down77, _ := os.ReadFile("../../db/migrations/000077_table_booking_reviews.down.sql")
 	up77, _ := os.ReadFile("../../db/migrations/000077_table_booking_reviews.up.sql")
 	db.Exec(`CREATE TABLE IF NOT EXISTS shop_details (id varchar(32) primary key, shop_name text, city text)`)
+	db.Exec(string(down84))
 	db.Exec(string(down83))
 	db.Exec(string(down81))
 	db.Exec(string(down79))
 	db.Exec(string(down78))
 	db.Exec(string(down77))
 	db.Exec(string(down))
-	for _, m := range [][]byte{up, up77, up78, up79, up81, up83} {
+	for _, m := range [][]byte{up, up77, up78, up79, up81, up83, up84} {
 		if err := db.Exec(string(m)).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -226,7 +229,7 @@ func TestTableBookingHTTP_BookingMode(t *testing.T) {
 			"booking_mode": mode, "grace_minutes": grace, "walk_in_reserve_pct": reserve, "timezone": "Asia/Kolkata",
 		}, nil)
 	}
-	for _, mode := range []string{"manual", "instant"} {
+	for _, mode := range []string{"manual", "instant", "auto"} {
 		for _, grace := range []int{10, 15, 20} {
 			for _, reserve := range []int{0, 10, 20, 30} {
 				if code, res := put(mode, grace, reserve); code != 200 {
@@ -244,7 +247,7 @@ func TestTableBookingHTTP_BookingMode(t *testing.T) {
 	for _, bad := range []struct {
 		mode           string
 		grace, reserve int
-	}{{"auto", 15, 0}, {"instant", 2, 0}, {"instant", 45, 0}, {"instant", 15, 90}} {
+	}{{"turbo", 15, 0}, {"instant", 2, 0}, {"instant", 45, 0}, {"instant", 15, 90}} {
 		if code, res := put(bad.mode, bad.grace, bad.reserve); code != 400 {
 			t.Fatalf("bad %+v = %d %v", bad, code, res)
 		}

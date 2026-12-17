@@ -49,6 +49,11 @@ func testDB(t *testing.T) *gorm.DB {
 	if err79 != nil {
 		t.Fatal(err79)
 	}
+	down84, _ := os.ReadFile("../../db/migrations/000084_table_booking_auto_mode.down.sql")
+	up84, err84 := os.ReadFile("../../db/migrations/000084_table_booking_auto_mode.up.sql")
+	if err84 != nil {
+		t.Fatal(err84)
+	}
 	down83, _ := os.ReadFile("../../db/migrations/000083_table_booking_accepting.down.sql")
 	up83, err83 := os.ReadFile("../../db/migrations/000083_table_booking_accepting.up.sql")
 	if err83 != nil {
@@ -73,7 +78,7 @@ func testDB(t *testing.T) *gorm.DB {
 		`ALTER TABLE shop_details ADD COLUMN IF NOT EXISTS admin_id varchar(32)`,
 		`CREATE TABLE IF NOT EXISTS subscription_plans (id varchar(32) primary key, name text)`,
 		`CREATE TABLE IF NOT EXISTS user_subscriptions (id varchar(32) primary key, user_id varchar(32), plan_id varchar(32), is_active boolean, start_date timestamptz, end_date timestamptz)`,
-		string(down83), string(down82), string(down81), string(down79), string(down78), string(down77), string(down76), string(down), string(up), string(up76), string(up77), string(up78), string(up79), string(up81), string(up82), string(up83),
+		string(down84), string(down83), string(down82), string(down81), string(down79), string(down78), string(down77), string(down76), string(down), string(up), string(up76), string(up77), string(up78), string(up79), string(up81), string(up82), string(up83), string(up84),
 	} {
 		if err := db.Exec(q).Error; err != nil {
 			t.Fatalf("%v", err)

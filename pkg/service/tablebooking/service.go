@@ -136,8 +136,8 @@ func (s *Service) GetSettings(ctx context.Context, shopID string) (Settings, err
 
 // PutSettings saves booking mode, grace period and time zone.
 func (s *Service) PutSettings(ctx context.Context, in Settings, actor string) error {
-	if in.BookingMode != "instant" && in.BookingMode != "manual" {
-		return newErr(CodeInvalidInput, "Booking mode must be instant or manual")
+	if in.BookingMode != "instant" && in.BookingMode != "manual" && in.BookingMode != "auto" {
+		return newErr(CodeInvalidInput, "Booking mode must be instant, manual or auto")
 	}
 	if in.GraceMinutes < MinGraceMinutes || in.GraceMinutes > MaxGraceMinutes {
 		return errf(CodeInvalidInput, "Hold a late guest's table for %d to %d minutes", MinGraceMinutes, MaxGraceMinutes)
@@ -218,7 +218,11 @@ func isUnique(err error, constraint string) bool {
 //
 // reservePct is the share of the slot's capacity kept back from this booking
 // (the walk-in reserve; 0 for walk-ins and for the restaurant itself).
-func take(tx *gorm.DB, slotID int64, party, reservePct int) (bool, error) {
+func take(tx *gorm.DB, slotID int64, party, reservePct int, unlimited bool) (bool, error) {
+	if unlimited { // auto mode: no seat limit, only a slot the restaurant has not closed
+		res := tx.Exec(`UPDATE table_slot_inventory SET booked = booked + ?, version = version + 1 WHERE id = ? AND status = 'open'`, party, slotID)
+		return res.RowsAffected == 1, res.Error
+	}
 	res := tx.Exec(`
 		UPDATE table_slot_inventory
 		SET booked = booked + ?, version = version + 1
@@ -369,6 +373,34 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*Booking, bool, e
 			}
 		}
 
+		// One table a day per guest at a restaurant: to book another time they
+		// cancel the first. The lock makes two quick taps on different times
+		// come out as one booking and one refusal.
+		if in.Source == SourceApp && in.CustomerID != "" {
+			if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtext(?))`, "tbday:"+in.CustomerID+"|"+in.ShopID+"|"+sl.Date).Error; err != nil {
+				return err
+			}
+			var prior []struct {
+				ID   int64
+				Code string
+				Date string
+				Time string
+			}
+			if err := tx.Raw(`
+				SELECT b.id, b.code, i.slot_date::text AS date, to_char(i.slot_time,'HH24:MI') AS time
+				FROM table_bookings b JOIN table_slot_inventory i ON i.id = b.slot_id
+				WHERE b.customer_id = ? AND b.shop_id = ? AND i.slot_date = ?::date
+				  AND b.status IN ('HELD','PENDING_SELLER','CONFIRMED','ARRIVED','SEATED')
+				ORDER BY i.slot_time LIMIT 1`, in.CustomerID, in.ShopID, sl.Date).Scan(&prior).Error; err != nil {
+				return err
+			}
+			if len(prior) > 0 {
+				e := newErr(CodeAlreadyBooked, "You already have a table here on that day. Cancel it to book another time.")
+				e.Details = map[string]any{"existing": map[string]any{"id": prior[0].ID, "code": prior[0].Code, "date": prior[0].Date, "time": prior[0].Time}}
+				return e
+			}
+		}
+
 		settings, err := s.settingsTx(tx, in.ShopID)
 		if err != nil {
 			return err
@@ -390,7 +422,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*Booking, bool, e
 				reserve = settings.WalkInReservePct
 			}
 		}
-		ok, err := take(tx, in.SlotID, in.PartySize, reserve)
+		ok, err := take(tx, in.SlotID, in.PartySize, reserve, in.Source == SourceApp && settings.IsAuto())
 		if err != nil {
 			return err
 		}
@@ -523,7 +555,7 @@ func (s *Service) Availability(ctx context.Context, shopID, date string, party i
 	var rows []slotRow
 	err := s.db.WithContext(ctx).Raw(slotSelect+`
 		WHERE i.shop_id = ? AND i.slot_date = ?::date AND i.status = 'open'
-		  AND i.capacity - (i.capacity * (CASE WHEN ? THEN COALESCE(st.walk_in_reserve_pct, 0) ELSE 0 END) / 100) - i.booked - i.held >= ?
+		  AND (st.booking_mode = 'auto' OR i.capacity - (i.capacity * (CASE WHEN ? THEN COALESCE(st.walk_in_reserve_pct, 0) ELSE 0 END) / 100) - i.booked - i.held >= ?)
 		  AND `+startsAtSQL+` >= ?
 		  AND `+startsAtSQL+` <= ?
 		ORDER BY i.slot_time`,
@@ -553,7 +585,7 @@ func (s *Service) OpenDates(ctx context.Context, shopID string, party int) ([]st
 		SELECT DISTINCT i.slot_date::text
 		FROM table_slot_inventory i
 		LEFT JOIN table_booking_settings st ON st.shop_id = i.shop_id
-		WHERE i.shop_id = ? AND i.status = 'open' AND i.capacity - (i.capacity * (CASE WHEN ? THEN COALESCE(st.walk_in_reserve_pct, 0) ELSE 0 END) / 100) - i.booked - i.held >= ?
+		WHERE i.shop_id = ? AND i.status = 'open' AND (st.booking_mode = 'auto' OR i.capacity - (i.capacity * (CASE WHEN ? THEN COALESCE(st.walk_in_reserve_pct, 0) ELSE 0 END) / 100) - i.booked - i.held >= ?)
 		  AND `+startsAtSQL+` >= ? AND `+startsAtSQL+` <= ?
 		ORDER BY 1`, shopID, s.feature(ctx, shopID, shopfeatures.TableWalkInReserve), party, s.now().Add(MinNoticeMinutes*time.Minute),
 		s.now().Add(MaxAdvanceDays*24*time.Hour)).Scan(&dates).Error
@@ -691,7 +723,7 @@ func (s *Service) Modify(ctx context.Context, bookingID int64, customerID string
 		if newSlotID == oldSlot {
 			switch delta := newParty - oldParty; {
 			case delta > 0:
-				ok, err := take(tx, newSlotID, delta, s.reserveFor(ctx, shop, sl.ReservePct))
+				ok, err := take(tx, newSlotID, delta, s.reserveFor(ctx, shop, sl.ReservePct), s.settingsOf(ctx, shop).IsAuto())
 				if err != nil {
 					return err
 				}
@@ -704,7 +736,7 @@ func (s *Service) Modify(ctx context.Context, bookingID int64, customerID string
 				}
 			}
 		} else {
-			ok, err := take(tx, newSlotID, newParty, s.reserveFor(ctx, shop, sl.ReservePct))
+			ok, err := take(tx, newSlotID, newParty, s.reserveFor(ctx, shop, sl.ReservePct), s.settingsOf(ctx, shop).IsAuto())
 			if err != nil {
 				return err
 			}
@@ -764,6 +796,7 @@ func (s *Service) DayTimes(ctx context.Context, shopID, date string, party int) 
 		return nil, err
 	}
 	now := s.now()
+	auto := s.settingsOf(ctx, shopID).IsAuto()
 	out := make([]Slot, 0, len(rows))
 	for _, r := range rows {
 		if !reserveOn {
@@ -780,7 +813,7 @@ func (s *Service) DayTimes(ctx context.Context, shopID, date string, party int) 
 			reason = "soon"
 		case r.StartsAt.After(now.Add(MaxAdvanceDays * 24 * time.Hour)):
 			reason = "far"
-		case sl.Available < party:
+		case sl.Available < party && !auto:
 			reason = "full"
 		}
 		ok := reason == ""
@@ -808,4 +841,10 @@ func (s *Service) DayList(ctx context.Context, shopID string) ([]string, error) 
 		dates = []string{}
 	}
 	return dates, err
+}
+
+// settingsOf reads a restaurant's settings, falling back to the defaults.
+func (s *Service) settingsOf(ctx context.Context, shopID string) Settings {
+	st, _ := s.GetSettings(ctx, shopID)
+	return st
 }

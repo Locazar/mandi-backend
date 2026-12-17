@@ -109,3 +109,8 @@ No moderation or report flow yet.
 
 WhatsApp/SMS channels and the reply webhook, review moderation, staff invites/roles, media upload, restaurant search filters
 (cuisine, veg, cost), account deletion (DPDP), rate limits, load-test script, seeded demo data.
+
+## Auto booking and one table a day
+
+* `booking_mode = auto` (migration 000084): every online booking is `CONFIRMED` at once, there is no seat limit (`take` skips the capacity check; availability, open dates and the full-day view never mark a time full), and nothing is left to accept or decline. A closed or paused time is still refused. Walk-ins keep the normal seat limit. `instant` and `manual` behave as before.
+* One table a day: a guest (online booking) cannot hold two live bookings (`HELD`, `PENDING_SELLER`, `CONFIRMED`, `ARRIVED`, `SEATED`) at the same restaurant on the same date. The second attempt gets `409 ALREADY_BOOKED_TODAY` with `details.existing = {id, code, date, time}`; cancelling the first allows the next. Checked inside the booking transaction under an advisory lock (`tbday:`), after the idempotency replay, so a retry of the first booking is still a clean replay. Other guests, other days and seller walk-ins are unaffected.
