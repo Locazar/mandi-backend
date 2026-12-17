@@ -12,7 +12,8 @@ import (
 )
 
 type sentPush struct {
-	owner, ownerType, title, body, route string
+	owner, ownerType, event, title, body, route string
+	data                                        map[string]string
 }
 
 type fakeNotifier struct {
@@ -21,13 +22,13 @@ type fakeNotifier struct {
 	fail bool
 }
 
-func (f *fakeNotifier) Push(_ context.Context, id, typ, title, body string, data map[string]string) (bool, error) {
+func (f *fakeNotifier) Push(_ context.Context, id, typ, event, title, body string, data map[string]string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fail {
 		return false, errors.New("fcm down")
 	}
-	f.sent = append(f.sent, sentPush{id, typ, title, body, data["route"]})
+	f.sent = append(f.sent, sentPush{id, typ, event, title, body, data["route"], data})
 	return true, nil
 }
 
@@ -196,4 +197,69 @@ func TestNotify_SummaryOncePerDayFromNineLocal(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("summaries for shop = %d, want 1", count)
 	}
+}
+
+// The seller gets the same kind of push an appointment sends: booking_* event
+// type, the booking alert channel and sound, and a route that opens the page.
+func TestNotify_SellerPushLooksLikeAnAppointmentPush(t *testing.T) {
+	e := newEnv(t, 10, "instant")
+	e.db.Exec(`UPDATE table_outbox_events SET published_at = NOW() WHERE published_at IS NULL`)
+	if _, err := e.book(2, "cust-ap", "k-notify-ap"); err != nil {
+		t.Fatal(err)
+	}
+	n := &fakeNotifier{}
+	e.drain(t, n)
+	var seller *sentPush
+	for i := range n.sent {
+		if n.sent[i].ownerType == "seller" {
+			seller = &n.sent[i]
+		}
+	}
+	if seller == nil {
+		t.Fatal("seller was not notified")
+	}
+	if !strings.HasPrefix(seller.event, "booking_") {
+		t.Fatalf("event type %q must start with booking_ so the app uses the booking alert", seller.event)
+	}
+	for k, want := range map[string]string{
+		"event_type": seller.event, "android_channel_id": "booking_channel_v2", "sound": "booking_alert",
+		"route": "/table-bookings?date=2026-12-17", "shop_id": e.shop,
+	} {
+		if seller.data[k] != want {
+			t.Errorf("data[%s] = %q, want %q", k, seller.data[k], want)
+		}
+	}
+	for _, k := range []string{"booking_id", "booking_code", "document_id"} {
+		if seller.data[k] == "" {
+			t.Errorf("data[%s] missing", k)
+		}
+	}
+	for _, p := range n.sent {
+		if p.ownerType == "user" && (p.data["link"] != "/bookings" || !strings.HasPrefix(p.event, "booking_")) {
+			t.Errorf("customer push = %+v", p)
+		}
+	}
+}
+
+// The push goes out when the booking is made, not at the next once-a-minute sweep.
+func TestNotify_SentRightAfterBooking(t *testing.T) {
+	e := newEnv(t, 10, "instant")
+	e.db.Exec(`UPDATE table_outbox_events SET published_at = NOW() WHERE published_at IS NULL`)
+	n := &fakeNotifier{}
+	SetDefaultNotifier(n)
+	t.Cleanup(func() { SetDefaultNotifier(nil) })
+	if _, err := e.book(2, "cust-now", "k-notify-now"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		n.mu.Lock()
+		got := len(n.titles("seller"))
+		n.mu.Unlock()
+		if got > 0 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("seller was not notified within 3 seconds of the booking")
 }

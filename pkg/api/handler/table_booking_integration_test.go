@@ -39,12 +39,18 @@ func tbRouter(t *testing.T) (*gin.Engine, *gorm.DB, string, int64) {
 	}
 	down, _ := os.ReadFile("../../db/migrations/000075_table_booking.down.sql")
 	up, _ := os.ReadFile("../../db/migrations/000075_table_booking.up.sql")
+	down79, _ := os.ReadFile("../../db/migrations/000079_table_booking_bill.down.sql")
+	up79, _ := os.ReadFile("../../db/migrations/000079_table_booking_bill.up.sql")
+	down78, _ := os.ReadFile("../../db/migrations/000078_table_booking_walkin_reserve.down.sql")
+	up78, _ := os.ReadFile("../../db/migrations/000078_table_booking_walkin_reserve.up.sql")
 	down77, _ := os.ReadFile("../../db/migrations/000077_table_booking_reviews.down.sql")
 	up77, _ := os.ReadFile("../../db/migrations/000077_table_booking_reviews.up.sql")
 	db.Exec(`CREATE TABLE IF NOT EXISTS shop_details (id varchar(32) primary key, shop_name text, city text)`)
+	db.Exec(string(down79))
+	db.Exec(string(down78))
 	db.Exec(string(down77))
 	db.Exec(string(down))
-	for _, m := range [][]byte{up, up77} {
+	for _, m := range [][]byte{up, up77, up78, up79} {
 		if err := db.Exec(string(m)).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -142,10 +148,24 @@ func TestTableBookingHTTP_Flow(t *testing.T) {
 		t.Fatalf("today = %d %v", code, today)
 	}
 	id := fmt.Sprint(int64(list[0].(map[string]any)["id"].(float64)))
-	for _, a := range []string{"arrived", "seated", "completed"} {
-		if code, res := call(r, "POST", "/seller/b/"+id+"/"+a, nil, nil); code != 200 {
+	for _, a := range []string{"arrived", "seated", "bill", "completed"} {
+		var body any
+		if a == "bill" {
+			if code, res := call(r, "POST", "/seller/b/"+id+"/bill", map[string]any{"amount": 0}, nil); code != 400 {
+				t.Fatalf("zero bill = %d %v", code, res)
+			}
+			body = map[string]any{"amount": 1250.5}
+		}
+		code, res := call(r, "POST", "/seller/b/"+id+"/"+a, body, nil)
+		if code != 200 {
 			t.Fatalf("%s = %d %v", a, code, res)
 		}
+		if a == "bill" && res["data"].(map[string]any)["bill_amount_minor"].(float64) != 125050 {
+			t.Fatalf("bill stored as %v", res["data"])
+		}
+	}
+	if _, td := call(r, "GET", "/seller/bookings?date=2026-12-17", nil, nil); td["data"].(map[string]any)["billed_minor"].(float64) != 125050 {
+		t.Fatalf("day total = %v", td["data"])
 	}
 	// A finished booking cannot be cancelled: 409 INVALID_TRANSITION.
 	code, bad := call(r, "POST", "/seller/b/"+id+"/cancel", nil, nil)

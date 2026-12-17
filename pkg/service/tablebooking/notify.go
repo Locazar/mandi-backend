@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"sync"
 	"time"
 )
 
@@ -12,7 +13,7 @@ import (
 // shop). delivered is false, with no error, when the owner has no reachable
 // device; that is not retried.
 type Notifier interface {
-	Push(ctx context.Context, ownerID, ownerType, title, body string, data map[string]string) (delivered bool, err error)
+	Push(ctx context.Context, ownerID, ownerType, eventType, title, body string, data map[string]string) (delivered bool, err error)
 }
 
 const (
@@ -26,8 +27,54 @@ const (
 	summaryHour     = 9
 )
 
+// Same values the appointment pushes carry, so the seller app handles a table
+// booking exactly like an appointment: the loud booking channel, the booking
+// sound, and the unseen-count badge.
+const (
+	sellerBookingChannelID = "booking_channel_v2" // keep in sync with seller-app kBookingChannelId
+	defaultAlertSound      = "booking_alert"
+)
+
+var (
+	defaultNotifierMu sync.RWMutex
+	defaultNotifier   Notifier
+)
+
+// SetDefaultNotifier gives every Service in the process a way to push. The
+// handler's service and the background sweeps are built separately, so the
+// notifier is set once, here, at start-up.
+func SetDefaultNotifier(n Notifier) {
+	defaultNotifierMu.Lock()
+	defaultNotifier = n
+	defaultNotifierMu.Unlock()
+}
+
+func currentNotifier() Notifier {
+	defaultNotifierMu.RLock()
+	defer defaultNotifierMu.RUnlock()
+	return defaultNotifier
+}
+
+// kick sends the notifications for a booking change right away (the way
+// appointments do), without holding up the request. The once-a-minute sweep
+// stays as the safety net; both claim each event, so nothing is sent twice.
+func (s *Service) kick() {
+	n := currentNotifier()
+	if n == nil {
+		return
+	}
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("WARN [table-booking]: notify panicked: %v", r)
+			}
+		}()
+		_, _ = s.DispatchOutbox(context.Background(), n)
+	}()
+}
+
 type push struct {
-	ownerID, ownerType, title, body, route string
+	ownerID, ownerType, event, title, body, route, link string
 }
 
 // sellerRoute opens the seller app's Today screen on the booking's day.
@@ -65,35 +112,61 @@ func (s *Service) pushesFor(ctx context.Context, eventType, from, to string, b b
 	}
 	shop := s.shopName(ctx, b.ShopID)
 	detail := fmt.Sprintf("%s · %s · %s", b.CustomerName, guests(b.PartySize), when(b))
-	seller := func(title, body string) push { return push{b.ShopID, "seller", title, body, sellerRoute(b.Date)} }
-	customer := func(title, body string) []push {
+	seller := func(event, title, body string) push {
+		return push{ownerID: b.ShopID, ownerType: "seller", event: event, title: title, body: body, route: sellerRoute(b.Date)}
+	}
+	customer := func(event, title, body string) []push {
 		if b.CustomerID == "" {
 			return nil
 		}
-		return []push{{b.CustomerID, "user", title, body, ""}}
+		return []push{{ownerID: b.CustomerID, ownerType: "user", event: event, title: title, body: body, link: "/bookings"}}
 	}
 	mine := fmt.Sprintf("%s at %s, %s", guests(b.PartySize), shop, when(b))
 
 	switch {
 	case from == to && from != "": // modified
-		return []push{seller("Booking changed", detail)}
+		return []push{seller("booking_table_changed", "Booking changed", detail)}
 	case to == StatusPendingSeller:
-		return []push{seller("New booking request", detail+". Please reply within 10 minutes.")}
+		return []push{seller("booking_table_request", "New booking request", detail+". Please reply within 10 minutes.")}
 	case to == StatusConfirmed && from == "":
-		return append([]push{seller("New table booking", detail)},
-			customer("Table confirmed", "Your table for "+mine+" is confirmed.")...)
+		return append([]push{seller("booking_table_created", "New table booking", detail)},
+			customer("booking_table_confirmed", "Table confirmed", "Your table for "+mine+" is confirmed.")...)
 	case to == StatusConfirmed:
-		return customer("Table confirmed", "Your table for "+mine+" is confirmed.")
+		return customer("booking_table_confirmed", "Table confirmed", "Your table for "+mine+" is confirmed.")
 	case to == StatusDeclined:
-		return customer("Booking declined", shop+" could not take your booking for "+when(b)+". Please try another time.")
+		return customer("booking_table_declined", "Booking declined", shop+" could not take your booking for "+when(b)+". Please try another time.")
 	case to == StatusExpired:
-		return customer("Booking not confirmed", shop+" did not reply in time, so your request for "+when(b)+" was released. Please try another time.")
+		return customer("booking_table_expired", "Booking not confirmed", shop+" did not reply in time, so your request for "+when(b)+" was released. Please try another time.")
 	case to == StatusCancelledCustomer:
-		return []push{seller("Booking cancelled", detail)}
+		return []push{seller("booking_table_cancelled", "Booking cancelled", detail)}
 	case to == StatusCancelledSeller:
-		return customer("Booking cancelled", shop+" had to cancel your booking for "+when(b)+". We are sorry about this.")
+		return customer("booking_table_cancelled", "Booking cancelled", shop+" had to cancel your booking for "+when(b)+". We are sorry about this.")
 	}
 	return nil
+}
+
+// pushData is the data map a push carries: the keys the seller and customer
+// apps already read for appointments, plus the table booking route.
+func pushData(m push, b *bookingRow) map[string]string {
+	d := map[string]string{
+		"event_type":   m.event,
+		"type":         "table_booking",
+		"booking_id":   fmt.Sprint(b.ID),
+		"document_id":  fmt.Sprint(b.ID),
+		"booking_code": b.Code,
+		"code":         b.Code,
+		"shop_id":      b.ShopID,
+	}
+	if m.ownerType == "seller" {
+		d["android_channel_id"] = sellerBookingChannelID
+		d["sound"] = defaultAlertSound
+		if m.route != "" {
+			d["route"] = m.route
+		}
+	} else if m.link != "" {
+		d["link"] = m.link
+	}
+	return d
 }
 
 // DispatchOutbox sends the notifications for new booking events. A row is
@@ -132,13 +205,7 @@ func (s *Service) DispatchOutbox(ctx context.Context, n Notifier) (int, error) {
 		failed := err != nil
 		if err == nil {
 			for _, m := range s.pushesFor(ctx, r.EventType, p.From, p.To, *b) {
-				data := map[string]string{
-					"type": "table_booking", "booking_id": fmt.Sprint(b.ID), "code": b.Code, "shop_id": b.ShopID,
-				}
-				if m.route != "" {
-					data["route"] = m.route
-				}
-				_, perr := n.Push(ctx, m.ownerID, m.ownerType, m.title, m.body, data)
+				_, perr := n.Push(ctx, m.ownerID, m.ownerType, m.event, m.title, m.body, pushData(m, b))
 				if perr != nil {
 					log.Printf("WARN [table-booking]: push for event %d failed: %v", r.ID, perr)
 					failed = true
@@ -178,9 +245,8 @@ func (s *Service) SendReminders(ctx context.Context, n Notifier) (int, error) {
 		}
 		body := fmt.Sprintf("Your table for %s at %s is at %s. Need to cancel? Please do it from My bookings.",
 			guests(b.PartySize), s.shopName(ctx, b.ShopID), when(b))
-		if _, err := n.Push(ctx, b.CustomerID, "user", "Table reminder", body, map[string]string{
-			"type": "table_booking", "booking_id": fmt.Sprint(b.ID), "code": b.Code, "shop_id": b.ShopID,
-		}); err != nil {
+		if _, err := n.Push(ctx, b.CustomerID, "user", "booking_table_reminder", "Table reminder", body,
+			pushData(push{ownerType: "user", event: "booking_table_reminder", link: "/bookings"}, &b)); err != nil {
 			log.Printf("WARN [table-booking]: reminder for booking %d failed: %v", b.ID, err)
 			continue
 		}
@@ -219,8 +285,9 @@ func (s *Service) SendDailySummaries(ctx context.Context, n Notifier) (int, erro
 			continue
 		}
 		body := fmt.Sprintf("%d booking%s today, %s in total.", r.Count, map[bool]string{true: "", false: "s"}[r.Count == 1], guests(r.Guests))
-		if _, err := n.Push(ctx, r.ShopID, "seller", "Today's tables", body, map[string]string{
-			"type": "table_booking_summary", "shop_id": r.ShopID, "route": sellerRoute(r.Day),
+		if _, err := n.Push(ctx, r.ShopID, "seller", "table_summary", "Today's tables", body, map[string]string{
+			"event_type": "table_summary", "type": "table_booking_summary", "shop_id": r.ShopID,
+			"route": sellerRoute(r.Day), "android_channel_id": sellerBookingChannelID, "sound": defaultAlertSound,
 		}); err != nil {
 			log.Printf("WARN [table-booking]: summary for shop %s failed: %v", r.ShopID, err)
 			continue

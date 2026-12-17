@@ -50,7 +50,10 @@ const (
 	MaxAdvanceDays      = 30
 	FreeCancelMinutes   = 60
 	ManualExpiryMinutes = 10
-	NoShowAfterMinutes  = 30
+	MaxWalkInReservePct = 50
+	MaxBillMinor        = 100_000_000 // ₹10,00,000
+	MinGraceMinutes     = 5           // shortest time a table is held for a late guest
+	MaxGraceMinutes     = 20          // longest: nobody waits longer than this for a no-show's table
 	InventoryDays       = 30
 	NoShowFlagCount     = 3
 	NoShowFlagDays      = 90
@@ -102,6 +105,9 @@ type Settings struct {
 	BookingMode  string `json:"booking_mode"` // instant | manual
 	GraceMinutes int    `json:"grace_minutes"`
 	Timezone     string `json:"timezone"`
+	// WalkInReservePct keeps this share (0–50) of every slot back from online
+	// booking so walk-ins can always be seated. 0 = off.
+	WalkInReservePct int `json:"walk_in_reserve_pct"`
 }
 
 // Template is a recurring slot pattern.
@@ -134,6 +140,8 @@ type Booking struct {
 	Source         string    `json:"source"`
 	LateCancel     bool      `json:"late_cancel"`
 	CreatedAt      time.Time `json:"created_at"`
+	// BillAmountMinor is what the restaurant billed, in paise (seller view).
+	BillAmountMinor *int64 `json:"bill_amount_minor,omitempty"`
 	// Reviewed is set on a customer's own list: they already reviewed this visit.
 	Reviewed bool `json:"reviewed,omitempty"`
 	// Seller-view extras.

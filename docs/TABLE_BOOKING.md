@@ -30,7 +30,7 @@ Every exit before `SEATED` returns the seats (never below 0). Every transition w
 
 * Party 1–20; bookable from 30 min ahead to 30 days ahead.
 * Manual mode: unanswered after 10 min → `EXPIRED`, seats returned.
-* Auto `NO_SHOW` at slot + max(30 min, grace + 15 min) unless `ARRIVED`/`SEATED`.
+* Auto `NO_SHOW` at slot + grace (default 15 min, allowed 5–20) unless `ARRIVED`/`SEATED`; the covers return at once so the next guest never waits more than 20 min for a no-show's table.
 * Seller can mark no-show only after the slot time.
 * Customer cancel is free up to 1 h before; later is recorded `late_cancel` and still frees seats.
 * Seller who cancels more than 2 confirmed bookings in 30 days gets `cancellation_penalty: true`.
@@ -53,7 +53,7 @@ Admin (`/admin/table-booking`, needs `canManageSettings`): `GET shops`, `PUT sho
 
 ## Deploy order
 
-1. Apply migrations `000075_table_booking` (new tables) `000076_table_booking_notifications` (one new column on `table_bookings`, one new table) and `000077_table_booking_reviews` (new table).
+1. Apply migrations `000075_table_booking` (new tables) `000076_table_booking_notifications` (one new column on `table_bookings`, one new table) and `000077_table_booking_reviews` (new table), `000078_table_booking_walkin_reserve` (one new column, default 0 = off) and `000079_table_booking_bill` (one new column).
 2. Deploy backend. Nothing is visible until a shop is enabled.
 3. Enable a shop in the admin portal (Configuration → Table Booking), or `PUT /api/admin/table-booking/shops/<shop_id>/access {"allowed":true}`.
 4. Release the seller app and customer web app.
@@ -68,7 +68,7 @@ idempotency, reconcile drift, masking, no-show flag, HTTP flow and error format.
 
 ## Notifications (push)
 
-`notify.go` drains `table_outbox_events` each minute through the existing FCM path (`SendPushNotification`):
+`notify.go` sends the push as soon as a booking changes (the way appointments do) and drains `table_outbox_events` each minute through the existing FCM path (`SendPushNotification`). The seller push carries the same data as an appointment push (`event_type` starting `booking_`, `android_channel_id=booking_channel_v2`, `sound=booking_alert`, `route`), so the seller app plays the booking alert and counts it on the Appointments badge. The once-a-minute sweep is the safety net:
 new request / new booking / change / cancel → restaurant; confirmed / declined / expired / cancelled by the
 restaurant → customer. Walk-ins and phone bookings notify nobody. A failed send is retried on the next tick, up
 to 5 attempts, then dropped (at-least-once). A customer gets one reminder when a booking made at least 3 hours
@@ -77,6 +77,16 @@ summaries are claimed with a conditional write, so a restart or second replica n
 WhatsApp/SMS are not wired: the WhatsApp service stays standalone and is not called from here.
 
 Seller pushes carry `route=/table-bookings?date=<booking day>`; the seller app opens the Today screen on that day.
+
+## Walk-ins, no-shows and waiting
+
+* A confirmed guest who has not arrived keeps the table for the restaurant's grace period (10, 15 or 20 min, default 15; never more than 20). The minute sweep then marks the booking `NO_SHOW` and returns the covers at once, so the next guest never waits longer than that for a table nobody is coming to.
+* "Keep seats for walk-ins" (`walk_in_reserve_pct`, 0–50, default 0 = off) holds that share of every slot back from online booking. Online guests, `SLOT_FULL` alternatives and the open-days list all see the reduced number; walk-ins and the restaurant itself use the full capacity.
+* Walk-ins take the nearest slot with room; `scenario_integration_test.go` replays a day (100 online guests booking in parallel, 23 no-shows, 40 walk-ins, minute-by-minute clock) and checks: nobody is turned away while the day has room, no slot is over-booked, every no-show is released within 15 minutes of its slot, no walk-in waits more than 20 minutes, and the books balance.
+
+## Bills
+
+The seller can enter what a visit was billed (`POST /seller/table-booking/bookings/:id/bill {"amount": 1250.5}`, rupees; stored in paise, up to ₹10,00,000) while the guests are seated or after the visit is completed, and correct it later. The Today response carries `billed_minor` for the day.
 
 ## Reviews
 

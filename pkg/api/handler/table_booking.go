@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -376,7 +377,13 @@ func (h *TableBookingHandler) SellerBookings(c *gin.Context) {
 		return
 	}
 	penalty, _ := h.svc.SellerCancelPenalty(c.Request.Context(), shop)
-	tbOK(c, gin.H{"date": date, "bookings": list, "cancellation_penalty": penalty})
+	var billed int64
+	for _, b := range list {
+		if b.BillAmountMinor != nil {
+			billed += *b.BillAmountMinor
+		}
+	}
+	tbOK(c, gin.H{"date": date, "bookings": list, "cancellation_penalty": penalty, "billed_minor": billed})
 }
 
 var sellerActions = map[string]string{
@@ -395,6 +402,23 @@ func (h *TableBookingHandler) SellerAction(c *gin.Context) {
 	}
 	id, ok := bookingID(c)
 	if !ok {
+		return
+	}
+	if c.Param("action") == "bill" {
+		var bill struct {
+			Amount float64 `json:"amount"` // rupees, e.g. 1250.50
+		}
+		if err := c.ShouldBindJSON(&bill); err != nil {
+			tbBad(c, tablebooking.CodeInvalidInput, "Enter the bill amount")
+			return
+		}
+		minor := int64(math.Round(bill.Amount * 100))
+		b, err := h.svc.SetBill(c.Request.Context(), id, shop, minor, c.GetString("userId"))
+		if err != nil {
+			tbFail(c, err)
+			return
+		}
+		tbOK(c, b)
 		return
 	}
 	to, known := sellerActions[c.Param("action")]

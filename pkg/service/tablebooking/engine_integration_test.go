@@ -34,6 +34,16 @@ func testDB(t *testing.T) *gorm.DB {
 	if err76 != nil {
 		t.Fatal(err76)
 	}
+	down79, _ := os.ReadFile("../../db/migrations/000079_table_booking_bill.down.sql")
+	up79, err79 := os.ReadFile("../../db/migrations/000079_table_booking_bill.up.sql")
+	if err79 != nil {
+		t.Fatal(err79)
+	}
+	down78, _ := os.ReadFile("../../db/migrations/000078_table_booking_walkin_reserve.down.sql")
+	up78, err78 := os.ReadFile("../../db/migrations/000078_table_booking_walkin_reserve.up.sql")
+	if err78 != nil {
+		t.Fatal(err78)
+	}
 	down77, _ := os.ReadFile("../../db/migrations/000077_table_booking_reviews.down.sql")
 	up77, err77 := os.ReadFile("../../db/migrations/000077_table_booking_reviews.up.sql")
 	if err77 != nil {
@@ -45,7 +55,7 @@ func testDB(t *testing.T) *gorm.DB {
 	}
 	for _, q := range []string{
 		`CREATE TABLE IF NOT EXISTS shop_details (id varchar(32) primary key, shop_name text, city text)`,
-		string(down77), string(down76), string(down), string(up), string(up76), string(up77),
+		string(down79), string(down78), string(down77), string(down76), string(down), string(up), string(up76), string(up77), string(up78), string(up79),
 	} {
 		if err := db.Exec(q).Error; err != nil {
 			t.Fatalf("%v", err)
@@ -361,13 +371,13 @@ func TestAutoNoShow(t *testing.T) {
 	e := newEnv(t, 10, "instant")
 	arrived, _ := e.book(2, "a", "ka-"+e.shop)
 	missed, _ := e.book(3, "b", "kb-"+e.shop)
-	// Slot is 20:00 IST = 14:30 UTC on the 17th. 29 min after: nothing yet.
-	e.s.SetClock(func() time.Time { return time.Date(2026, 12, 17, 14, 59, 0, 0, time.UTC) })
+	// Slot is 20:00 IST = 14:30 UTC on the 17th. 14 min after: still inside the 15 minute grace.
+	e.s.SetClock(func() time.Time { return time.Date(2026, 12, 17, 14, 44, 0, 0, time.UTC) })
 	if _, err := e.s.Transition(ctx, arrived.ID, StatusArrived, ActorSeller, "s", "", "", e.shop); err != nil {
 		t.Fatal(err)
 	}
 	if n, _ := e.s.AutoNoShow(ctx); n != 0 {
-		t.Fatalf("no-show after 29 min: %d", n)
+		t.Fatalf("no-show after 14 min: %d", n)
 	}
 	e.s.SetClock(func() time.Time { return time.Date(2026, 12, 17, 15, 1, 0, 0, time.UTC) }) // 31 min
 	if n, _ := e.s.AutoNoShow(ctx); n != 1 {
@@ -388,26 +398,34 @@ func TestAutoNoShow(t *testing.T) {
 	e.mustReconcile(t)
 }
 
-func TestGraceExtendsNoShowTime(t *testing.T) {
+func TestGraceDecidesWhenANoShowIsReleased(t *testing.T) {
 	ctx := context.Background()
-	e := newEnv(t, 10, "instant")
-	e.s.PutSettings(ctx, Settings{ShopID: e.shop, BookingMode: "instant", GraceMinutes: 30, Timezone: "Asia/Kolkata"}, "t")
-	e.book(2, "a", "k-"+e.shop)
-	e.s.SetClock(func() time.Time { return time.Date(2026, 12, 17, 15, 20, 0, 0, time.UTC) }) // 50 min; grace 30+15 = 45 → due
-	if n, _ := e.s.AutoNoShow(ctx); n != 1 {
-		t.Fatalf("grace 30 → no-show after 45 min, got %d", n)
+	run := func(grace int, atMin int) int {
+		e := newEnv(t, 10, "instant")
+		if err := e.s.PutSettings(ctx, Settings{ShopID: e.shop, BookingMode: "instant", GraceMinutes: grace, Timezone: "Asia/Kolkata"}, "t"); err != nil {
+			t.Fatal(err)
+		}
+		e.book(2, "a", "k-"+e.shop)
+		// Slot is 2026-12-17 20:00 IST = 14:30 UTC.
+		e.s.SetClock(func() time.Time { return time.Date(2026, 12, 17, 14, 30+atMin, 0, 0, time.UTC) })
+		n, _ := e.s.AutoNoShow(ctx)
+		return n
 	}
-	e2 := newEnv(t, 10, "instant")
-	e2.s.PutSettings(ctx, Settings{ShopID: e2.shop, BookingMode: "instant", GraceMinutes: 30, Timezone: "Asia/Kolkata"}, "t")
-	e2.book(2, "a", "k-"+e2.shop)
-	e2.s.SetClock(func() time.Time { return time.Date(2026, 12, 17, 15, 10, 0, 0, time.UTC) }) // 40 min < 45
-	var n int
-	e2.db.Raw(`SELECT COUNT(*) FROM table_bookings WHERE shop_id = ? AND status='CONFIRMED'`, e2.shop).Scan(&n)
-	cnt, _ := e2.s.AutoNoShow(ctx)
-	var mine int
-	e2.db.Raw(`SELECT COUNT(*) FROM table_bookings WHERE shop_id = ? AND status='NO_SHOW'`, e2.shop).Scan(&mine)
-	if mine != 0 {
-		t.Fatalf("no-show after only 40 min with grace 30 (cnt=%d)", cnt)
+	if run(15, 14) != 0 {
+		t.Fatal("released before the 15 minute grace ended")
+	}
+	if run(15, 15) != 1 {
+		t.Fatal("not released when the 15 minute grace ended")
+	}
+	if run(20, 19) != 0 || run(20, 20) != 1 {
+		t.Fatal("a 20 minute grace must release at 20")
+	}
+	// Grace outside 5–20 is refused: no guest should hold a table longer.
+	e := newEnv(t, 10, "instant")
+	for _, bad := range []int{0, 4, 21, 30, 120} {
+		if err := e.s.PutSettings(ctx, Settings{ShopID: e.shop, BookingMode: "instant", GraceMinutes: bad, Timezone: "Asia/Kolkata"}, "t"); err == nil {
+			t.Fatalf("grace %d accepted", bad)
+		}
 	}
 }
 

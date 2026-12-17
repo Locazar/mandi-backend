@@ -2,6 +2,7 @@ package tablebooking
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -242,4 +243,33 @@ func (s *Service) Report(ctx context.Context, shopID, from, to string) ([]DayRep
 		rows = []DayReport{}
 	}
 	return rows, err
+}
+
+// SetBill records what the restaurant billed for a visit. It can be entered
+// while the guests are seated or after the visit is completed, and corrected
+// later; amountMinor is in paise.
+func (s *Service) SetBill(ctx context.Context, bookingID int64, shopID string, amountMinor int64, actor string) (*Booking, error) {
+	if amountMinor <= 0 || amountMinor > MaxBillMinor {
+		return nil, newErr(CodeInvalidInput, "Enter the bill amount, up to ₹10,00,000")
+	}
+	res := s.db.WithContext(ctx).Exec(`
+		UPDATE table_bookings SET bill_amount_minor = ?, updated_at = NOW()
+		WHERE id = ? AND shop_id = ? AND status IN ('SEATED','COMPLETED')`, amountMinor, bookingID, shopID)
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	if res.RowsAffected == 0 {
+		r, err := s.loadBooking(s.db.WithContext(ctx), bookingID)
+		if err != nil || r.ShopID != shopID {
+			return nil, newErr(CodeNotFound, "Booking not found")
+		}
+		return nil, newErr(CodeInvalidTransition, "You can enter the bill once the guests are seated")
+	}
+	s.audit(ctx, actor, "bill.set", "booking", fmt.Sprint(bookingID), nil, map[string]any{"amount_minor": amountMinor})
+	r, err := s.loadBooking(s.db.WithContext(ctx), bookingID)
+	if err != nil {
+		return nil, err
+	}
+	b := r.booking()
+	return &b, nil
 }

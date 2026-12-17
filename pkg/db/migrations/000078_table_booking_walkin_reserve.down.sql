@@ -1,0 +1,2 @@
+ALTER TABLE table_booking_settings DROP CONSTRAINT IF EXISTS table_booking_settings_walk_in_reserve_chk;
+ALTER TABLE table_booking_settings DROP COLUMN IF EXISTS walk_in_reserve_pct;

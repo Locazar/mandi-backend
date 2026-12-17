@@ -137,6 +137,8 @@ func main() {
 	var tableNotifier tablebooking.Notifier
 	if initErr == nil {
 		tableNotifier = tablePushNotifier{uc: notifUC}
+		// The booking handler's own service pushes the moment a booking is made.
+		tablebooking.SetDefaultNotifier(tableNotifier)
 	}
 	go runTableBookingTicker(nudgeCtx, tablebooking.New(dbConn), tableNotifier)
 
@@ -618,10 +620,10 @@ type tablePushNotifier struct {
 	uc usecaseinterfaces.NotificationUseCase
 }
 
-func (n tablePushNotifier) Push(ctx context.Context, ownerID, ownerType, title, body string, data map[string]string) (bool, error) {
+func (n tablePushNotifier) Push(ctx context.Context, ownerID, ownerType, eventType, title, body string, data map[string]string) (bool, error) {
 	return n.uc.SendPushNotification(ctx, request.SendPushRequest{
 		OwnerID: ownerID, OwnerType: ownerType, Title: title, Body: body,
-		Data: data, EventType: "table_booking",
+		Data: data, EventType: eventType,
 	})
 }
 

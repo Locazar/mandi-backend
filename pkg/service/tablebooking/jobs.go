@@ -32,9 +32,11 @@ func (s *Service) ExpirePending(ctx context.Context) (int, error) {
 	return n, nil
 }
 
-// AutoNoShow marks CONFIRMED bookings NO_SHOW 30 minutes after the slot time
-// (or grace + 15 minutes if larger) unless the seller marked them ARRIVED or
-// SEATED. Returns how many.
+// AutoNoShow marks CONFIRMED bookings NO_SHOW once the restaurant's grace
+// period (default 15 minutes, never more than 20) has passed since the slot
+// time, unless the seller marked them ARRIVED or SEATED. The covers go back to
+// the slot at once, so the next guest never waits long for a table that nobody
+// is coming to. Returns how many.
 func (s *Service) AutoNoShow(ctx context.Context) (int, error) {
 	var ids []int64
 	err := s.db.WithContext(ctx).Raw(`
@@ -43,8 +45,8 @@ func (s *Service) AutoNoShow(ctx context.Context) (int, error) {
 		JOIN table_slot_inventory i ON i.id = b.slot_id
 		LEFT JOIN table_booking_settings st ON st.shop_id = b.shop_id
 		WHERE b.status = 'CONFIRMED'
-		  AND `+startsAtSQL+` + make_interval(mins => GREATEST(?, COALESCE(st.grace_minutes, 15) + 15)) < ?
-		ORDER BY b.id LIMIT 500`, NoShowAfterMinutes, s.now()).Scan(&ids).Error
+		  AND `+startsAtSQL+` + make_interval(mins => LEAST(GREATEST(COALESCE(st.grace_minutes, 15), ?), ?)) <= ?
+		ORDER BY b.id LIMIT 500`, MinGraceMinutes, MaxGraceMinutes, s.now()).Scan(&ids).Error
 	if err != nil {
 		return 0, err
 	}
