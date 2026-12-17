@@ -23,6 +23,7 @@ import (
 	"github.com/rohit221990/mandi-backend/pkg/service/bookingaccess"
 	"github.com/rohit221990/mandi-backend/pkg/service/bookingphotos"
 	"github.com/rohit221990/mandi-backend/pkg/service/tablebooking"
+	"github.com/rohit221990/mandi-backend/pkg/service/walkincheckin"
 	"github.com/rohit221990/mandi-backend/pkg/service/cloud"
 	"github.com/rohit221990/mandi-backend/pkg/service/crypto"
 	elasticsearch "github.com/rohit221990/mandi-backend/pkg/service/elasticsearch"
@@ -276,6 +277,8 @@ func InitializeApi(cfg config.Config) (*http.ServerHTTP, error) {
 		handler.NewBookingPlatformAdminHandler,
 		handler.NewEnquiryModeAdminHandler,
 		handler.NewTableBookingHandler,
+		walkincheckin.New,
+		handler.NewWalkInCheckinHandler,
 
 		http.NewServerHTTP,
 	)

@@ -21,6 +21,7 @@ import (
 	"github.com/rohit221990/mandi-backend/pkg/service/bookingaccess"
 	"github.com/rohit221990/mandi-backend/pkg/service/bookingphotos"
 	"github.com/rohit221990/mandi-backend/pkg/service/tablebooking"
+	"github.com/rohit221990/mandi-backend/pkg/service/walkincheckin"
 	"github.com/rohit221990/mandi-backend/pkg/service/cloud"
 	"github.com/rohit221990/mandi-backend/pkg/service/crypto"
 	"github.com/rohit221990/mandi-backend/pkg/service/elasticsearch"
@@ -214,8 +215,10 @@ func InitializeApi(cfg config.Config) (*http.ServerHTTP, error) {
 	bookingPlatformAdminHandler := handler.NewBookingPlatformAdminHandler(bookingConfigUseCase, bookingAccessStore)
 	tableBookingService := tablebooking.New(gormDB)
 	tableBookingHandler := handler.NewTableBookingHandler(tableBookingService, bookingAdminUseCase)
+	walkInCheckinService := walkincheckin.New(gormDB)
+	walkInCheckinHandler := handler.NewWalkInCheckinHandler(walkInCheckinService, bookingAdminUseCase)
 	enquiryModeAdminHandler := handler.NewEnquiryModeAdminHandler(gormDB)
-	serverHTTP := http.NewServerHTTP(authHandler, middlewareMiddleware, adminHandler, userHandler, cartHandler, paymentHandler, productHandler, orderHandler, couponHandler, offerHandler, stockHandler, brandHandler, notificationHandler, promotionHandler, fcmTokenHandler, searchHandler, alertHandler, uiHandler, alertTemplateHandler, bannerUserHandler, subscriptionPaymentHandler, subscriptionHandler, sellerGuideHandler, jobHandler, jobCategoryHandler, platformUserHandler, handlerHandler, aiHandler, invoiceHandler, shopUpdateHandler, languageHandler, qrCodeHandler, onboardingNudgeHandler, customerNudgeHandler, rewardHandler, verificationNotificationHandler, appUpdateConfigHandler, districtNudgeHandler, subscriptionExpiryNudgeHandler, subscriptionExpiredNudgeHandler, dealHandler, notifyCustomerRequestHandler, shopProductEnquiryHandler, waRelayHandler, leadRequestHandler, shopActionLogHandler, customerWAHandler, callRequestHandler, posterNudgeAdminHandler, bookingPublicHandler, bookingSellerHandler, bookingPlatformAdminHandler, enquiryModeAdminHandler, tableBookingHandler)
+	serverHTTP := http.NewServerHTTP(authHandler, middlewareMiddleware, adminHandler, userHandler, cartHandler, paymentHandler, productHandler, orderHandler, couponHandler, offerHandler, stockHandler, brandHandler, notificationHandler, promotionHandler, fcmTokenHandler, searchHandler, alertHandler, uiHandler, alertTemplateHandler, bannerUserHandler, subscriptionPaymentHandler, subscriptionHandler, sellerGuideHandler, jobHandler, jobCategoryHandler, platformUserHandler, handlerHandler, aiHandler, invoiceHandler, shopUpdateHandler, languageHandler, qrCodeHandler, onboardingNudgeHandler, customerNudgeHandler, rewardHandler, verificationNotificationHandler, appUpdateConfigHandler, districtNudgeHandler, subscriptionExpiryNudgeHandler, subscriptionExpiredNudgeHandler, dealHandler, notifyCustomerRequestHandler, shopProductEnquiryHandler, waRelayHandler, leadRequestHandler, shopActionLogHandler, customerWAHandler, callRequestHandler, posterNudgeAdminHandler, bookingPublicHandler, bookingSellerHandler, bookingPlatformAdminHandler, enquiryModeAdminHandler, tableBookingHandler, walkInCheckinHandler)
 	return serverHTTP, nil
 }
 

@@ -85,6 +85,7 @@ func NewServerHTTP(authHandler handlerInterface.AuthHandler, middleware mw.Middl
 	bookingPlatformAdminHandler *handler.BookingPlatformAdminHandler,
 	enquiryModeAdminHandler *handler.EnquiryModeAdminHandler,
 	tableBookingHandler *handler.TableBookingHandler,
+	walkInCheckinHandler *handler.WalkInCheckinHandler,
 ) *ServerHTTP {
 
 	engine := gin.New()
@@ -178,6 +179,7 @@ func NewServerHTTP(authHandler handlerInterface.AuthHandler, middleware mw.Middl
 	routes.BookingPlatformAdminRoutes(engine.Group("/api/admin", middleware.AuthenticateAdmin()), adminHandler, bookingPlatformAdminHandler)
 	// Restaurant table booking (additive; admin-enabled per shop).
 	routes.TableBookingRoutes(engine.Group("/api"), middleware, tableBookingHandler)
+	routes.WalkInCheckinRoutes(engine.Group("/api"), middleware, walkInCheckinHandler)
 	routes.TableBookingAdminRoutes(engine.Group("/api/admin", middleware.AuthenticateAdmin()), adminHandler, tableBookingHandler)
 	routes.ShopFeatureAdminRoutes(engine.Group("/api/admin", middleware.AuthenticateAdmin()), adminHandler, handler.NewShopFeaturesHandler())
 	routes.EnquiryModeAdminRoutes(engine.Group("/api/admin", middleware.AuthenticateAdmin()), adminHandler, enquiryModeAdminHandler)
