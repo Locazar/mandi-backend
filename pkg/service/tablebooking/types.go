@@ -100,6 +100,11 @@ type Slot struct {
 	Available int    `json:"available"`
 	// Meal is breakfast, lunch or dinner, from the restaurant's own windows.
 	Meal string `json:"meal"`
+	// Bookable and Reason are set on the customer's full day view: every time
+	// the restaurant offers is listed, and the ones that cannot be booked now
+	// say why (closed, passed, soon, full, far).
+	Bookable *bool  `json:"bookable,omitempty"`
+	Reason   string `json:"reason,omitempty"`
 }
 
 // Settings are a restaurant's booking preferences.

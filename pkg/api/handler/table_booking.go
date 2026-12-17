@@ -115,7 +115,13 @@ func (h *TableBookingHandler) Availability(c *gin.Context) {
 	if !ok {
 		return
 	}
-	slots, err := h.svc.Availability(c.Request.Context(), shop, c.Query("date"), party)
+	var slots []tablebooking.Slot
+	var err error
+	if c.Query("all") == "1" {
+		slots, err = h.svc.DayTimes(c.Request.Context(), shop, c.Query("date"), party)
+	} else {
+		slots, err = h.svc.Availability(c.Request.Context(), shop, c.Query("date"), party)
+	}
 	if err != nil {
 		tbFail(c, err)
 		return
@@ -133,7 +139,13 @@ func (h *TableBookingHandler) OpenDates(c *gin.Context) {
 	if !ok {
 		return
 	}
-	dates, err := h.svc.OpenDates(c.Request.Context(), shop, party)
+	var dates []string
+	var err error
+	if c.Query("all") == "1" {
+		dates, err = h.svc.DayList(c.Request.Context(), shop)
+	} else {
+		dates, err = h.svc.OpenDates(c.Request.Context(), shop, party)
+	}
 	if err != nil {
 		tbFail(c, err)
 		return

@@ -745,3 +745,67 @@ func (s *Service) Accepting(ctx context.Context, shopID string) bool {
 	st, err := s.GetSettings(ctx, shopID)
 	return err != nil || st.Accepting()
 }
+
+// DayTimes lists every time the restaurant offers on a date, each marked
+// bookable or not with the reason. Unlike Availability it hides nothing, so a
+// guest sees the whole day (lunch, dinner…) and why a time is out of reach.
+func (s *Service) DayTimes(ctx context.Context, shopID, date string, party int) ([]Slot, error) {
+	if party < MinParty || party > MaxParty {
+		return nil, errf(CodeInvalidInput, "Party size must be between %d and %d", MinParty, MaxParty)
+	}
+	if _, err := time.Parse("2006-01-02", date); err != nil {
+		return nil, newErr(CodeInvalidInput, "Date must look like 2026-12-31")
+	}
+	reserveOn := s.feature(ctx, shopID, shopfeatures.TableWalkInReserve)
+	var rows []slotRow
+	if err := s.db.WithContext(ctx).Raw(slotSelect+`
+		WHERE i.shop_id = ? AND i.slot_date = ?::date
+		ORDER BY i.slot_time`, shopID, date).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	now := s.now()
+	out := make([]Slot, 0, len(rows))
+	for _, r := range rows {
+		if !reserveOn {
+			r.ReservePct = 0
+		}
+		sl := r.customerSlot()
+		reason := ""
+		switch {
+		case r.Status != "open":
+			reason = "closed"
+		case !r.StartsAt.After(now):
+			reason = "passed"
+		case r.StartsAt.Before(now.Add(MinNoticeMinutes * time.Minute)):
+			reason = "soon"
+		case r.StartsAt.After(now.Add(MaxAdvanceDays * 24 * time.Hour)):
+			reason = "far"
+		case sl.Available < party:
+			reason = "full"
+		}
+		ok := reason == ""
+		sl.Bookable, sl.Reason = &ok, reason
+		out = append(out, sl)
+	}
+	return out, nil
+}
+
+// DayList lists the dates in the booking window on which the restaurant still
+// has times to come (today drops out once its last time has passed), whether
+// or not any is still bookable. A day the restaurant blocked
+// (every time closed) is left out: that is the restaurant being closed.
+func (s *Service) DayList(ctx context.Context, shopID string) ([]string, error) {
+	today := s.localToday(ctx, shopID)
+	var dates []string
+	err := s.db.WithContext(ctx).Raw(`
+		SELECT i.slot_date::text FROM table_slot_inventory i
+		LEFT JOIN table_booking_settings st ON st.shop_id = i.shop_id
+		WHERE i.shop_id = ? AND i.slot_date >= ?::date AND i.slot_date <= ?::date + ?::int
+		  AND `+startsAtSQL+` > ?
+		GROUP BY i.slot_date HAVING bool_or(i.status = 'open')
+		ORDER BY 1`, shopID, today, today, MaxAdvanceDays, s.now()).Scan(&dates).Error
+	if dates == nil {
+		dates = []string{}
+	}
+	return dates, err
+}
