@@ -15,9 +15,8 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-// testDB builds the few tables this package reads, in a private schema, then
-// applies the real migration 000087 on top. The schema is dropped first, so
-// each run starts clean and nothing else in the database is touched.
+// testDB builds the few tables this package reads, in a private schema that is
+// dropped first, so each run starts clean and nothing else is touched.
 func testDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	dsn := os.Getenv("DATABASE_URL")
@@ -58,23 +57,16 @@ func testDB(t *testing.T) *gorm.DB {
 		department_id varchar(32) not null, category_id varchar(32) not null, sub_category_id varchar(32) not null,
 		created_at timestamptz not null default now(), updated_at timestamptz not null default now());
 	CREATE UNIQUE INDEX uidx_sd ON shop_departments (shop_id, department_id, category_id, sub_category_id);
-	INSERT INTO departments VALUES ('d1','Beauty',1);
-	INSERT INTO categories VALUES ('c1','Hair',1);
+	-- The department is written the way a careless admin might: odd case, spaces.
+	INSERT INTO departments VALUES ('d_srv',' SERVICES ',1), ('d_fash','Fashion',2);
+	INSERT INTO categories VALUES ('c_hair','Hair',1), ('c_cloth','Clothes',2);
 	INSERT INTO sub_categories (id, department_id, category_id, name, sort_order) VALUES
-		('s_cut','d1','c1','Haircut',1), ('s_color','d1','c1','Hair colour',2), ('s_shirt','d1','c1','Shirt',3);
+		('s_cut','d_srv','c_hair','Haircut',1),
+		('s_color','d_srv','c_hair','Hair colour',2),
+		('s_shirt','d_fash','c_cloth','Shirt',3);
 	INSERT INTO shop_details VALUES ('shopA','adminA'), ('shopB','adminB');`
 	if err := db.Exec(schema).Error; err != nil {
 		t.Fatal(err)
-	}
-	up, err := os.ReadFile("../../db/migrations/000087_service_kind.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The migration must be safe to run twice.
-	for i := 0; i < 2; i++ {
-		if err := db.Exec(string(up)).Error; err != nil {
-			t.Fatalf("migration run %d: %v", i+1, err)
-		}
 	}
 	return db
 }
@@ -86,31 +78,11 @@ func TestServiceTypes(t *testing.T) {
 	now := time.Now()
 	s.SetClock(func() time.Time { return now })
 
-	// Every existing row defaults to a product, so nothing is a service yet.
-	if got, err := s.List(ctx); err != nil || len(got) != 0 {
-		t.Fatalf("nothing is a service yet: %v %v", got, err)
-	}
-
-	// The admin marks two sub-categories as services.
-	for _, id := range []string{"s_cut", "s_color"} {
-		if err := s.SetKind(ctx, id, KindService); err != nil {
-			t.Fatal(err)
-		}
-	}
+	// Service types are exactly the Services department's sub-categories.
 	got, err := s.List(ctx)
-	if err != nil || len(got) != 2 || !got[0].Active || got[0].Name != "Haircut" || got[0].DepartmentName != "Beauty" || got[0].CategoryName != "Hair" {
+	if err != nil || len(got) != 2 || !(got[0].Name == "Haircut" && got[1].Name == "Hair colour") ||
+		got[0].DepartmentName != " SERVICES " || got[0].CategoryName != "Hair" {
 		t.Fatalf("list: %+v %v", got, err)
-	}
-
-	// Bad input is refused; unknown ids are reported.
-	if err := s.SetKind(ctx, "s_cut", "bogus"); !errors.Is(err, ErrBadKind) {
-		t.Fatalf("bad kind: %v", err)
-	}
-	if err := s.SetKind(ctx, "nope", KindService); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("unknown id: %v", err)
-	}
-	if err := db.Exec(`UPDATE sub_categories SET kind = 'bogus' WHERE id = 's_shirt'`).Error; err == nil {
-		t.Fatal("the database must refuse an unknown kind")
 	}
 
 	// The list is cached: a change made behind its back is not seen until the
@@ -123,16 +95,11 @@ func TestServiceTypes(t *testing.T) {
 	if got, _ := s.List(ctx); len(got) != 1 {
 		t.Fatalf("expected a fresh list after the time limit, got %d", len(got))
 	}
-
-	// An admin save clears the cache at once.
 	db.Exec(`UPDATE sub_categories SET is_active = true WHERE id = 's_color'`)
-	if err := s.SetKind(ctx, "s_shirt", KindService); err != nil {
-		t.Fatal(err)
+	s.Invalidate()
+	if got, _ := s.List(ctx); len(got) != 2 {
+		t.Fatalf("expected 2 after clearing, got %d", len(got))
 	}
-	if got, _ := s.List(ctx); len(got) != 3 {
-		t.Fatalf("expected 3 after an admin save, got %d", len(got))
-	}
-	_ = s.SetKind(ctx, "s_shirt", KindProduct)
 
 	// Get never uses the cache, and refuses products and switched-off types.
 	if _, err := s.Get(ctx, "s_cut"); err != nil {
@@ -160,7 +127,7 @@ func TestServiceTypes(t *testing.T) {
 	}
 	var adm, dep, cat string
 	db.Raw(`SELECT admin_id, department_id, category_id FROM shop_departments WHERE shop_id='shopA'`).Row().Scan(&adm, &dep, &cat)
-	if adm != "adminA" || dep != "d1" || cat != "c1" {
+	if adm != "adminA" || dep != "d_srv" || cat != "c_hair" {
 		t.Fatalf("link fields: %s %s %s", adm, dep, cat)
 	}
 	// A product, an unknown type and an unknown shop are refused, with no row.
@@ -172,21 +139,5 @@ func TestServiceTypes(t *testing.T) {
 	db.Raw(`SELECT COUNT(*) FROM shop_departments`).Scan(&n)
 	if n != 1 {
 		t.Fatalf("no extra rows expected, got %d", n)
-	}
-
-	// Admin list: filter by name and by kind.
-	rows, err := s.AdminList(ctx, "colour", "", 0)
-	if err != nil || len(rows) != 1 || rows[0].Name != "Hair colour" {
-		t.Fatalf("admin list by name: %+v %v", rows, err)
-	}
-	rows, _ = s.AdminList(ctx, "", KindProduct, 0)
-	if len(rows) != 1 || rows[0].Name != "Shirt" {
-		t.Fatalf("admin list by kind: %+v", rows)
-	}
-
-	// The migration reverses cleanly.
-	down, _ := os.ReadFile("../../db/migrations/000087_service_kind.down.sql")
-	if err := db.Exec(string(down)).Error; err != nil {
-		t.Fatalf("down: %v", err)
 	}
 }

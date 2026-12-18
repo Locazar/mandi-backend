@@ -5,18 +5,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/rohit221990/mandi-backend/pkg/api/handler"
-	handlerInterface "github.com/rohit221990/mandi-backend/pkg/api/handler/interfaces"
 	"github.com/rohit221990/mandi-backend/pkg/api/middleware"
-	"github.com/rohit221990/mandi-backend/pkg/domain"
 )
-
-// permAdmin answers only RequirePermission, the one admin call the routes make
-// while they are being registered.
-type permAdmin struct{ handlerInterface.AdminHandler }
-
-func (permAdmin) RequirePermission(domain.PermissionKey) gin.HandlerFunc {
-	return func(c *gin.Context) {}
-}
 
 // go build cannot see gin's path-parameter conflicts, which panic at startup.
 // This registers the new routes next to the booking, table and walk-in routes
@@ -40,9 +30,6 @@ func TestServiceTypeRoutes_NoGinConflict(t *testing.T) {
 	WalkInCheckinRoutes(api, mw, handler.NewWalkInCheckinHandler(nil, nil), handler.NewWalkInStaffHandler(nil, nil, nil))
 	h := handler.NewServiceTypeHandler(nil, nil, nil, nil)
 	ServiceTypeRoutes(api, mw, h)
-	adminAPI := engine.Group("/api/admin")
-	adminAPI.GET("/:anything/x", dummy) // a wildcard sibling must not clash either
-	ServiceTypeAdminRoutes(engine.Group("/api/admin"), permAdmin{}, h)
 
 	have := map[string]bool{}
 	for _, r := range engine.Routes() {
@@ -51,8 +38,6 @@ func TestServiceTypeRoutes_NoGinConflict(t *testing.T) {
 	for _, w := range []string{
 		"GET /api/seller/service-types",
 		"POST /api/seller/service-types/:sub_category_id",
-		"GET /api/admin/service-types",
-		"PUT /api/admin/service-types/:sub_category_id",
 		"POST /api/seller/booking/services", // the old route is still there
 	} {
 		if !have[w] {

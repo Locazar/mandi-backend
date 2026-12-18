@@ -183,7 +183,6 @@ func NewServerHTTP(authHandler handlerInterface.AuthHandler, middleware mw.Middl
 	routes.TableBookingRoutes(engine.Group("/api"), middleware, tableBookingHandler)
 	routes.WalkInCheckinRoutes(engine.Group("/api"), middleware, walkInCheckinHandler, walkInStaffHandler)
 	routes.ServiceTypeRoutes(engine.Group("/api"), middleware, serviceTypeHandler)
-	routes.ServiceTypeAdminRoutes(engine.Group("/api/admin", middleware.AuthenticateAdmin()), adminHandler, serviceTypeHandler)
 	routes.TableBookingAdminRoutes(engine.Group("/api/admin", middleware.AuthenticateAdmin()), adminHandler, tableBookingHandler)
 	routes.ShopFeatureAdminRoutes(engine.Group("/api/admin", middleware.AuthenticateAdmin()), adminHandler, handler.NewShopFeaturesHandler())
 	routes.EnquiryModeAdminRoutes(engine.Group("/api/admin", middleware.AuthenticateAdmin()), adminHandler, enquiryModeAdminHandler)

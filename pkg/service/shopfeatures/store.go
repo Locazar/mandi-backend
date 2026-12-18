@@ -43,7 +43,7 @@ var Catalog = []Feature{
 	{TableReviews, "Guest reviews", "Guests rate their visit and the restaurant replies.", "Restaurant"},
 	{TableWalkInReserve, "Walk-in seat reserve", "Keep a share of every slot back from online booking for walk-ins.", "Restaurant"},
 	{WalkInStaff, "Staff board", "A private link so staff without the app can see walk-in guests and seat them.", "Restaurant"},
-	{ServicesStandalone, "Add services without products", "Let the shop add bookable services from the admin's service list, without registering a product first.", "Appointments"},
+	{ServicesStandalone, "Add services without products", "Let the shop add bookable services from the Services list, without registering a product first.", "Appointments"},
 	{ServicePhotos, "Service photos", "Photos for each appointment service, shown on the booking page.", "Appointments"},
 }
 

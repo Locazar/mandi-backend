@@ -86,9 +86,9 @@ func TestServiceTypesHTTP(t *testing.T) {
 	CREATE TABLE shop_feature_overrides (shop_id varchar(32), feature_key text, enabled boolean);
 	CREATE TABLE user_subscriptions (user_id varchar(32), plan_id varchar(32), is_active boolean, start_date timestamptz, end_date timestamptz);
 	CREATE TABLE plan_feature_entitlements (plan_id varchar(32), feature_key text);
-	INSERT INTO departments VALUES ('d1','Beauty',1);
-	INSERT INTO categories VALUES ('c1','Hair',1);
-	INSERT INTO sub_categories (id, department_id, category_id, name) VALUES ('s_cut','d1','c1','Haircut'), ('s_shirt','d1','c1','Shirt');
+	INSERT INTO departments VALUES ('d1','Services',1), ('d2','Fashion',2);
+	INSERT INTO categories VALUES ('c1','Hair',1), ('c2','Clothes',2);
+	INSERT INTO sub_categories (id, department_id, category_id, name) VALUES ('s_cut','d1','c1','Haircut'), ('s_shirt','d2','c2','Shirt');
 	INSERT INTO shop_details VALUES ('shopOff','aOff'), ('shopOn','aOn'), ('shopPlan','aPlan');
 	INSERT INTO shop_feature_overrides VALUES ('shopOn','services_standalone',true);
 	INSERT INTO user_subscriptions VALUES ('aPlan','planPro',true, now() - interval '1 day', now() + interval '30 days');
@@ -96,12 +96,6 @@ func TestServiceTypesHTTP(t *testing.T) {
 	if err := db.Exec(schema).Error; err != nil {
 		t.Fatal(err)
 	}
-	up, _ := os.ReadFile("../../db/migrations/000087_service_kind.up.sql")
-	if err := db.Exec(string(up)).Error; err != nil {
-		t.Fatal(err)
-	}
-	db.Exec(`UPDATE sub_categories SET kind = 'service' WHERE id = 's_cut'`)
-
 	shopfeatures.SetDefault(shopfeatures.New(db))
 	t.Cleanup(func() { shopfeatures.SetDefault(nil) })
 
@@ -117,8 +111,6 @@ func TestServiceTypesHTTP(t *testing.T) {
 	as := func(c *gin.Context) { c.Set("userId", c.GetHeader("X-Admin")) }
 	r.GET("/seller/service-types", as, h.List)
 	r.POST("/seller/service-types/:sub_category_id", as, h.Add)
-	r.GET("/admin/service-types", h.AdminList)
-	r.PUT("/admin/service-types/:sub_category_id", h.AdminSetKind)
 
 	do := func(method, path, who string, body any) (int, map[string]any) {
 		var rd *bytes.Reader
@@ -210,21 +202,6 @@ func TestServiceTypesHTTP(t *testing.T) {
 	first := out["data"].(map[string]any)["types"].([]any)[0].(map[string]any)
 	if first["added"] != true || first["enabled"] != true {
 		t.Fatalf("added flags: %v", first)
-	}
-
-	// Admin: mark and unmark.
-	if code, _ := do("PUT", "/admin/service-types/s_shirt", "", map[string]any{"kind": "bogus"}); code != 400 {
-		t.Fatalf("bad kind: %d", code)
-	}
-	if code, _ := do("PUT", "/admin/service-types/nope", "", map[string]any{"kind": "service"}); code != 404 {
-		t.Fatalf("unknown id: %d", code)
-	}
-	if code, _ := do("PUT", "/admin/service-types/s_shirt", "", map[string]any{"kind": "service"}); code != 200 {
-		t.Fatalf("mark: %d", code)
-	}
-	_, out = do("GET", "/admin/service-types?kind=service", "", nil)
-	if len(out["data"].([]any)) != 2 {
-		t.Fatalf("admin list: %v", out)
 	}
 
 	// The public list is cached per shop, a seller save clears it, and a shop

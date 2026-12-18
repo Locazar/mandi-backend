@@ -3,7 +3,6 @@ package handler
 import (
 	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -16,10 +15,10 @@ import (
 	"github.com/rohit221990/mandi-backend/pkg/usecase/interfaces"
 )
 
-// ServiceTypeHandler serves services that are not products. The admin marks
-// sub-categories as services; a seller whose plan includes the feature picks
-// one and adds it with its duration, price and place, with no product
-// registered first. It is a paid feature (services_standalone).
+// ServiceTypeHandler serves services that are not products. The service types
+// are the sub-categories of the Services department; a seller whose plan
+// includes the feature picks one and adds it with its duration, price and
+// place, with no product registered first. It is a paid feature (services_standalone).
 //
 // Everything is additive: it reads the admin's list, links the shop to the
 // chosen type and then uses the same EnableService call the seller app already
@@ -208,43 +207,4 @@ func (h *ServiceTypeHandler) Add(c *gin.Context) {
 	}
 	invalidateShopServices(shop)
 	response.SuccessResponse(c, http.StatusOK, "Service saved", svc)
-}
-
-// ── Admin portal ────────────────────────────────────────────────────────────
-
-// AdminList lists sub-categories with their kind so the admin can mark which
-// are services. ?q= filters by name, ?kind= by kind, ?limit= caps the rows.
-func (h *ServiceTypeHandler) AdminList(c *gin.Context) {
-	limit, _ := strconv.Atoi(c.Query("limit"))
-	rows, err := h.types.AdminList(c.Request.Context(), c.Query("q"), c.Query("kind"), limit)
-	if err != nil {
-		wicErr(c, http.StatusInternalServerError, "INTERNAL", "Could not load sub-categories")
-		return
-	}
-	for i := range rows {
-		rows[i].ImageURL = h.imageURL(rows[i].ImageURL)
-	}
-	response.SuccessResponse(c, http.StatusOK, "Sub-categories", rows)
-}
-
-// AdminSetKind marks one sub-category as a product or a service.
-func (h *ServiceTypeHandler) AdminSetKind(c *gin.Context) {
-	var in struct {
-		Kind string `json:"kind"`
-	}
-	if err := c.ShouldBindJSON(&in); err != nil {
-		wicErr(c, http.StatusBadRequest, "BAD_REQUEST", "kind is required")
-		return
-	}
-	err := h.types.SetKind(c.Request.Context(), c.Param("sub_category_id"), strings.TrimSpace(in.Kind))
-	switch {
-	case err == nil:
-		response.SuccessResponse(c, http.StatusOK, "Saved")
-	case errors.Is(err, servicetypes.ErrBadKind):
-		wicErr(c, http.StatusBadRequest, "BAD_REQUEST", "kind must be product or service")
-	case errors.Is(err, servicetypes.ErrNotFound):
-		wicErr(c, http.StatusNotFound, "NOT_FOUND", "Sub-category not found")
-	default:
-		wicErr(c, http.StatusInternalServerError, "INTERNAL", "Could not save")
-	}
 }

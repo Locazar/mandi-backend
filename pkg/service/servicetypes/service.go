@@ -1,17 +1,17 @@
 // Package servicetypes holds the list of services a shop can offer for
 // booking without stocking a product (a haircut, a facial, a massage).
 //
-// A service type is an ordinary sub-category whose kind is 'service'. The admin
-// decides which sub-categories are services; a seller picks from that list.
-// The package only reads the catalog and links a shop to a type. It never
-// touches products, bookings or the booking engine, so it cannot change how
-// anything that already exists behaves.
+// A service type is an ordinary sub-category in the department named
+// "Services" — the same department the seller app already treats as the home
+// of bookable services. The admin manages the list in the normal catalog by
+// adding sub-categories under Services. The package only reads that list and
+// links a shop to a type. It never touches products, bookings or the booking
+// engine, so it cannot change how anything that already exists behaves.
 package servicetypes
 
 import (
 	"context"
 	"errors"
-	"strings"
 	"sync"
 	"time"
 
@@ -19,24 +19,18 @@ import (
 	"gorm.io/gorm"
 )
 
-// Kinds of sub-category.
-const (
-	KindProduct = "product"
-	KindService = "service"
-)
+// DepartmentName is the department whose sub-categories are service types.
+// The match ignores case and surrounding spaces, like the seller app's.
+const DepartmentName = "services"
 
 // CatalogTTL is how long the list of service types is kept in memory. The list
 // is read on every "add a service" screen and changes only when an admin edits
-// it, so a few minutes is plenty. An admin save clears it at once on the
-// instance that took the save.
+// the Services department, so a few minutes is plenty.
 const CatalogTTL = 5 * time.Minute
 
-var (
-	ErrNotFound = errors.New("service type not found")
-	ErrBadKind  = errors.New("kind must be product or service")
-)
+var ErrNotFound = errors.New("service type not found")
 
-// Type is one service type: a sub-category with kind 'service'.
+// Type is one service type: an active sub-category of the Services department.
 type Type struct {
 	ID             string `json:"sub_category_id"`
 	Name           string `json:"name"`
@@ -45,8 +39,6 @@ type Type struct {
 	CategoryName   string `json:"category_name"`
 	DepartmentID   string `json:"department_id"`
 	DepartmentName string `json:"department_name"`
-	Kind           string `json:"kind"`
-	Active         bool   `json:"is_active" gorm:"column:is_active"`
 }
 
 // Store reads the catalog of service types and links shops to them.
@@ -80,12 +72,11 @@ const baseSelect = `
 	       sc.category_id,
 	       c.name  AS category_name,
 	       sc.department_id,
-	       d.name  AS department_name,
-	       sc.kind,
-	       sc.is_active
+	       d.name  AS department_name
 	FROM sub_categories sc
 	JOIN departments d ON d.id = sc.department_id
-	JOIN categories  c ON c.id = sc.category_id`
+	JOIN categories  c ON c.id = sc.category_id
+	WHERE LOWER(TRIM(d.name)) = '` + DepartmentName + `' AND sc.is_active`
 
 // List returns the active service types, cached for CatalogTTL. The slice is a
 // copy, so callers may change it.
@@ -100,9 +91,7 @@ func (s *Store) List(ctx context.Context) ([]Type, error) {
 
 	var rows []Type
 	err := s.db.WithContext(ctx).Raw(baseSelect + `
-		WHERE sc.kind = 'service' AND sc.is_active
-		ORDER BY d.sort_order ASC, d.name ASC, c.sort_order ASC, c.name ASC,
-		         sc.sort_order ASC, sc.name ASC`).Scan(&rows).Error
+		ORDER BY c.sort_order ASC, c.name ASC, sc.sort_order ASC, sc.name ASC`).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
@@ -116,8 +105,7 @@ func (s *Store) List(ctx context.Context) ([]Type, error) {
 // add can never use a type the admin has just switched off.
 func (s *Store) Get(ctx context.Context, id string) (*Type, error) {
 	var rows []Type
-	err := s.db.WithContext(ctx).Raw(baseSelect+`
-		WHERE sc.id = ? AND sc.kind = 'service' AND sc.is_active LIMIT 1`, id).Scan(&rows).Error
+	err := s.db.WithContext(ctx).Raw(baseSelect+` AND sc.id = ? LIMIT 1`, id).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
@@ -125,48 +113,6 @@ func (s *Store) Get(ctx context.Context, id string) (*Type, error) {
 		return nil, ErrNotFound
 	}
 	return &rows[0], nil
-}
-
-// AdminList lists sub-categories for the admin portal so they can be marked as
-// services. q filters by name; kind (optional) filters by kind. At most limit
-// rows come back.
-func (s *Store) AdminList(ctx context.Context, q, kind string, limit int) ([]Type, error) {
-	if limit <= 0 || limit > 500 {
-		limit = 200
-	}
-	where := []string{"1=1"}
-	args := []any{}
-	if q = strings.TrimSpace(q); q != "" {
-		where = append(where, "sc.name ILIKE ?")
-		args = append(args, "%"+q+"%")
-	}
-	if kind == KindProduct || kind == KindService {
-		where = append(where, "sc.kind = ?")
-		args = append(args, kind)
-	}
-	args = append(args, limit)
-	var rows []Type
-	err := s.db.WithContext(ctx).Raw(baseSelect+` WHERE `+strings.Join(where, " AND ")+`
-		ORDER BY d.name ASC, c.name ASC, sc.name ASC LIMIT ?`, args...).Scan(&rows).Error
-	return rows, err
-}
-
-// SetKind marks a sub-category as a product or a service. Existing shop links
-// and bookings are not changed: a sub-category that stops being a service just
-// leaves the seller's picker.
-func (s *Store) SetKind(ctx context.Context, id, kind string) error {
-	if kind != KindProduct && kind != KindService {
-		return ErrBadKind
-	}
-	res := s.db.WithContext(ctx).Exec(`UPDATE sub_categories SET kind = ? WHERE id = ?`, kind, id)
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return ErrNotFound
-	}
-	s.Invalidate()
-	return nil
 }
 
 // Attach links the shop to the service type, the same row the app writes when
@@ -178,7 +124,8 @@ func (s *Store) Attach(ctx context.Context, shopID, subCategoryID string) error 
 		       (id, admin_id, shop_id, department_id, category_id, sub_category_id, created_at, updated_at)
 		SELECT ?, sd.admin_id, sd.id, sc.department_id, sc.category_id, sc.id, NOW(), NOW()
 		FROM shop_details sd, sub_categories sc
-		WHERE sd.id = ? AND sc.id = ? AND sc.kind = 'service'
+		JOIN departments d ON d.id = sc.department_id
+		WHERE sd.id = ? AND sc.id = ? AND LOWER(TRIM(d.name)) = '`+DepartmentName+`'
 		ON CONFLICT (shop_id, department_id, category_id, sub_category_id) DO NOTHING`,
 		domain.NewID(domain.PrefixShopDepartment), shopID, subCategoryID)
 	if res.Error != nil {
