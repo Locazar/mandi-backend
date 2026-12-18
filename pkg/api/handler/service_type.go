@@ -231,3 +231,77 @@ func (h *ServiceTypeHandler) Add(c *gin.Context) {
 	invalidateShopServices(shop)
 	response.SuccessResponse(c, http.StatusOK, "Service saved", svc)
 }
+
+// ── Attributes of the shop's own services ───────────────────────────────────
+
+// MyAttributes lists the questions for every service type, with this shop's
+// saved answers. The Services tab uses it so a service the shop already has
+// (added from a product, or with the older flow) asks the same questions as
+// one added from the list. It is not part of the paid add-without-product
+// feature: the questions are the same attributes products already ask.
+func (h *ServiceTypeHandler) MyAttributes(c *gin.Context) {
+	shop, ok := h.sellerShop(c)
+	if !ok {
+		return
+	}
+	rows, err := h.types.ShopView(c.Request.Context(), shop)
+	if err != nil {
+		wicErr(c, http.StatusInternalServerError, "INTERNAL", "Could not load the service details")
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "Service attributes", gin.H{"services": rows})
+}
+
+type saveAttributesRequest struct {
+	Attributes map[string]any `json:"attributes"`
+}
+
+// SaveMyAttributes stores the answers for a service the shop already has. An
+// empty set clears them. The answers are checked against the type's questions
+// before anything is written.
+func (h *ServiceTypeHandler) SaveMyAttributes(c *gin.Context) {
+	shop, ok := h.sellerShop(c)
+	if !ok {
+		return
+	}
+	ctx := c.Request.Context()
+	if !h.access.Allowed(ctx, shop) {
+		wicErr(c, http.StatusForbidden, "FEATURE_DISABLED", "Appointments aren't enabled for your shop yet. Please contact Locazar support.")
+		return
+	}
+	var req saveAttributesRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		wicErr(c, http.StatusBadRequest, "BAD_REQUEST", "Please check the details and try again")
+		return
+	}
+	id := strings.TrimSpace(c.Param("sub_category_id"))
+	t, err := h.types.Get(ctx, id)
+	if err != nil {
+		if errors.Is(err, servicetypes.ErrNotFound) {
+			wicErr(c, http.StatusNotFound, "NOT_FOUND", "That service is not available")
+			return
+		}
+		wicErr(c, http.StatusInternalServerError, "INTERNAL", "Could not save the details")
+		return
+	}
+	values, err := servicetypes.BuildValues(t.Attributes, req.Attributes)
+	if err != nil {
+		var bad *servicetypes.BadAttributeError
+		if errors.As(err, &bad) {
+			wicErr(c, http.StatusBadRequest, "BAD_REQUEST", bad.Msg)
+		} else {
+			wicErr(c, http.StatusBadRequest, "BAD_REQUEST", "Please check the details and try again")
+		}
+		return
+	}
+	if err := h.types.SaveValues(ctx, shop, id, values); err != nil {
+		if errors.Is(err, servicetypes.ErrNotFound) {
+			wicErr(c, http.StatusNotFound, "NOT_FOUND", "Add this service first, then fill in its details")
+			return
+		}
+		wicErr(c, http.StatusInternalServerError, "INTERNAL", "Could not save the details")
+		return
+	}
+	invalidateShopServices(shop)
+	response.SuccessResponse(c, http.StatusOK, "Saved", gin.H{"attributes": values})
+}

@@ -102,16 +102,20 @@ partial="$final.partial"
 cleanup() { rm -f "$partial"; release; }
 trap cleanup EXIT
 
-log "starting backup of $DB_NAME on $DB_HOST:$DB_PORT"
+log "starting backup of $DB_NAME on $DB_HOST:$DB_PORT (pg_dump $(pg_dump --version | awk '{print $3}'))"
 
 # 3. Dump (custom format: compressed, and restorable in whole or in part).
 if ! pg_dump --host "$DB_HOST" --port "$DB_PORT" --username "$DB_USER" --dbname "$DB_NAME" \
      --format=custom --compress=6 --no-owner --file "$partial" 2>>"$LOG"; then
-  die "pg_dump failed (see the lines above in $LOG)"
+  tail -n 6 "$LOG" >&2   # show the cause on screen, not only in the log
+  die "pg_dump failed (cause shown above, also in $LOG)"
 fi
 [ -s "$partial" ] || die "the dump is empty"
 # Prove the file can be read back before trusting it.
-pg_restore --list "$partial" >/dev/null 2>>"$LOG" || die "the dump could not be read back; it was discarded"
+if ! pg_restore --list "$partial" >/dev/null 2>>"$LOG"; then
+  tail -n 4 "$LOG" >&2   # show the cause on screen, not only in the log
+  die "the dump could not be read back; it was discarded (pg_dump $(pg_dump --version | awk '{print $3}'), pg_restore $(pg_restore --version | awk '{print $3}'): both must be the same version as the database server, or newer)"
+fi
 
 mv "$partial" "$final"
 trap release EXIT

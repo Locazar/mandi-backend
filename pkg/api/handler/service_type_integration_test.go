@@ -128,6 +128,8 @@ func TestServiceTypesHTTP(t *testing.T) {
 	as := func(c *gin.Context) { c.Set("userId", c.GetHeader("X-Admin")) }
 	r.GET("/seller/service-types", as, h.List)
 	r.POST("/seller/service-types/:sub_category_id", as, h.Add)
+	r.GET("/seller/service-attributes", as, h.MyAttributes)
+	r.PUT("/seller/service-attributes/:sub_category_id", as, h.SaveMyAttributes)
 
 	do := func(method, path, who string, body any) (int, map[string]any) {
 		var rd *bytes.Reader
@@ -251,6 +253,61 @@ func TestServiceTypesHTTP(t *testing.T) {
 	first := out["data"].(map[string]any)["types"].([]any)[0].(map[string]any)
 	if first["added"] != true || first["enabled"] != true {
 		t.Fatalf("added flags: %v", first)
+	}
+
+	// A shop WITHOUT the add-without-product feature still gets the questions
+	// and saved answers for its own services. First it has no service at all.
+	_, out = do("GET", "/seller/service-attributes", "aOff", nil)
+	mine := out["data"].(map[string]any)["services"].([]any)
+	if len(mine) != 1 || mine[0].(map[string]any)["service_id"] != "" || len(mine[0].(map[string]any)["attributes"].([]any)) != 3 {
+		t.Fatalf("questions for a shop with no service yet: %v", mine)
+	}
+	// It cannot save answers for a service it does not have.
+	if code, out := do("PUT", "/seller/service-attributes/s_cut", "aOff", map[string]any{"attributes": map[string]any{"Licence": "X"}}); code != 404 {
+		t.Fatalf("saving for a missing service: %d %v", code, out)
+	}
+	// Give it the service the older way (a row with no answers), then fill it in.
+	db.Exec(`INSERT INTO booking_services (id, shop_id, sub_category_id) VALUES ('svc_old', 'shopOff', 's_cut')`)
+	_, out = do("GET", "/seller/service-attributes", "aOff", nil)
+	mine = out["data"].(map[string]any)["services"].([]any)
+	if mine[0].(map[string]any)["service_id"] != "svc_old" || len(mine[0].(map[string]any)["values"].([]any)) != 0 {
+		t.Fatalf("existing service, no answers yet: %v", mine)
+	}
+	for _, bad := range []map[string]any{
+		{"Serves": "Aliens", "Licence": "L"}, // not an option
+		{"Serves": "Women"},                  // required answer missing
+	} {
+		if code, _ := do("PUT", "/seller/service-attributes/s_cut", "aOff", map[string]any{"attributes": bad}); code != 400 {
+			t.Fatalf("bad answers %v: %d", bad, code)
+		}
+	}
+	if code, _ := do("PUT", "/seller/service-attributes/s_shirt", "aOff", map[string]any{"attributes": map[string]any{}}); code != 404 {
+		t.Fatalf("a product sub-category is not a service: %d", code)
+	}
+	if code, out := do("PUT", "/seller/service-attributes/s_cut", "aOff", map[string]any{
+		"attributes": map[string]any{"Serves": "Men", "Licence": "L-5", "Rate per visit": "300"},
+	}); code != 200 {
+		t.Fatalf("saving answers: %d %v", code, out)
+	}
+	_, out = do("GET", "/seller/service-attributes", "aOff", nil)
+	vals := out["data"].(map[string]any)["services"].([]any)[0].(map[string]any)["values"].([]any)
+	if len(vals) != 3 || vals[0].(map[string]any)["name"] != "Serves" || vals[0].(map[string]any)["value"] != "Men" ||
+		vals[1].(map[string]any)["value"] != float64(300) {
+		t.Fatalf("saved answers: %v", vals)
+	}
+	// Another shop's answers are never touched.
+	var other string
+	db.Raw(`SELECT attributes::text FROM booking_services WHERE shop_id = 'shopOn'`).Scan(&other)
+	if !strings.Contains(other, "L-2") || strings.Contains(other, "L-5") {
+		t.Fatalf("another shop's answers changed: %s", other)
+	}
+	// Clearing works too.
+	if code, _ := do("PUT", "/seller/service-attributes/s_cut", "aOff", map[string]any{"attributes": map[string]any{"Licence": "L-6"}}); code != 200 {
+		t.Fatal("re-saving failed")
+	}
+	_, out = do("GET", "/seller/service-attributes", "aOff", nil)
+	if v := out["data"].(map[string]any)["services"].([]any)[0].(map[string]any)["values"].([]any); len(v) != 1 {
+		t.Fatalf("a re-save must replace the old answers, got %v", v)
 	}
 
 	// The public list is cached per shop, a seller save clears it, and a shop

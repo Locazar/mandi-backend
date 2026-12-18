@@ -15,4 +15,11 @@ func ServiceTypeRoutes(api *gin.RouterGroup, mw middleware.Middleware, h *handle
 		sel.GET("", h.List)
 		sel.POST("/:sub_category_id", h.Add)
 	}
+	// The questions and saved answers of the shop's own services (not part of
+	// the paid add-without-product feature).
+	attrs := api.Group("/seller/service-attributes", mw.AuthenticateAdmin())
+	{
+		attrs.GET("", h.MyAttributes)
+		attrs.PUT("/:sub_category_id", h.SaveMyAttributes)
+	}
 }

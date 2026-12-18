@@ -13,8 +13,11 @@ Files are readable by their owner only. The password is passed to `pg_dump` thro
 ## Install (on the server, as the user that runs the app)
 ```bash
 # 1. The client tools. The version must be the same as or newer than the database server's.
-sudo apt-get install -y postgresql-client
-pg_dump --version
+#    Production is DigitalOcean managed Postgres 18, so install the 18 tools from the PostgreSQL
+#    apt repository (https://apt.postgresql.org), then put them first in the PATH:
+sudo apt-get install -y postgresql-client-18
+export PATH=/usr/lib/postgresql/18/bin:$PATH
+pg_dump --version && pg_restore --version      # both must say 18.x
 
 # 2. Make the script runnable and the folder exist (cron's log needs it before the script runs)
 chmod +x ~/locazar_server/updated/mandi-backend/scripts/backup_db.sh
@@ -30,7 +33,7 @@ crontab -e
 ```
 Add these two lines to the crontab:
 ```
-PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+PATH=/usr/lib/postgresql/18/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 0 2 1,16 * * /home/locazar_deploy/locazar_server/updated/mandi-backend/scripts/backup_db.sh >> /home/locazar_deploy/db_backups/cron.log 2>&1
 ```
 That is 02:00 on the 1st and 16th of every month, so about every 15 days. Cron cannot do "exactly every 15 days"; `*/15` in the day field would run on the 1st, 16th and 31st, and then again the next day.
@@ -52,5 +55,7 @@ Restore into a **new** database first and check it before touching the live one.
 ## Know the limits
 - **Same disk.** Backups in `~/db_backups` are on the same disk as the server. If the disk or machine is lost, they go with it. Copy them somewhere else (another server, object storage, or your laptop), for example with `scp` or `rclone` after each run.
 - **Size.** Check how big the database is (`SELECT pg_size_pretty(pg_database_size('mandi'));`) and make sure `KEEP` times that fits comfortably on the disk.
-- **Version mismatch.** If `pg_dump` is older than the server it refuses with "server version mismatch". The error is in `backup.log`. Install a newer `postgresql-client` (from the PostgreSQL apt repository).
+- **Version mismatch.** `pg_dump` and `pg_restore` must both be the same version as the database server, or newer. Ubuntu's default `pg_dump` is 14, and it can pick a different version for a remote database than for reading a file, so put the right `/usr/lib/postgresql/NN/bin` first in the `PATH`, in the shell and in the crontab. When the provider upgrades the database to a new major version, install the matching client and change the `PATH` line. A failure shows the cause on screen and in `backup.log`.
+- **Managed database.** Production is a DigitalOcean managed database, which also takes its own automatic backups (see the Backups tab of the database in the control panel). This script gives you an extra copy you hold yourself.
+- **Restoring needs the same tools.** A dump made by version 18 can only be restored with `pg_restore` 18 or newer.
 - **No alert.** A failure is only in the log. Check `backup.log` after the first scheduled run, and now and then after.

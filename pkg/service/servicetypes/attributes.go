@@ -238,3 +238,59 @@ func SetDefault(s *Store) { defaultStore.Store(s) }
 
 // Default returns the installed store, or nil.
 func Default() *Store { return defaultStore.Load() }
+
+// ShopType is one service type as the seller's Services tab needs it: the
+// questions, and what this shop has answered if it has the service.
+type ShopType struct {
+	SubCategoryID string      `json:"sub_category_id"`
+	Name          string      `json:"name"`
+	ServiceID     string      `json:"service_id"`
+	Attributes    []Attribute `json:"attributes"`
+	Values        []Value     `json:"values"`
+}
+
+// ShopView returns the questions for every service type, with the shop's saved
+// answers where the shop already has that service. Types with no questions are
+// left out, so the app only hears about what it can ask.
+func (s *Store) ShopView(ctx context.Context, shopID string) ([]ShopType, error) {
+	types, err := s.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var rows []struct {
+		ID            string
+		SubCategoryID string
+		Attributes    string
+	}
+	if err := s.db.WithContext(ctx).Raw(`
+		SELECT id, sub_category_id, attributes::text AS attributes
+		FROM booking_services WHERE shop_id = ?`, shopID).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	type own struct {
+		id     string
+		values []Value
+	}
+	mine := map[string]own{}
+	for _, r := range rows {
+		o := own{id: r.ID, values: []Value{}}
+		var vals []Value
+		if json.Unmarshal([]byte(r.Attributes), &vals) == nil && vals != nil {
+			o.values = vals
+		}
+		mine[r.SubCategoryID] = o
+	}
+	out := make([]ShopType, 0, len(types))
+	for _, t := range types {
+		if len(t.Attributes) == 0 {
+			continue
+		}
+		o := mine[t.ID]
+		vals := o.values
+		if vals == nil {
+			vals = []Value{}
+		}
+		out = append(out, ShopType{SubCategoryID: t.ID, Name: t.Name, ServiceID: o.id, Attributes: t.Attributes, Values: vals})
+	}
+	return out, nil
+}
