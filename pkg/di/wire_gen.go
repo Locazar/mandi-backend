@@ -213,7 +213,7 @@ func InitializeApi(cfg config.Config) (*http.ServerHTTP, error) {
 	bookingUseCase := usecase.NewBookingUseCase(bookingRepository, bookingServiceRepository, bookingConfigUseCase, notificationUseCase)
 	bookingPublicHandler := handler.NewBookingPublicHandler(bookingUseCase, bookingConfigUseCase, bookingAdminUseCase, cfg.AdminAuthKey, notificationUseCase, cloudService, bookingPhotoStore)
 	bookingSellerHandler := handler.NewBookingSellerHandler(bookingAdminUseCase, bookingConfigUseCase, bookingUseCase, cfg.AdminAuthKey, cloudService, bookingAccessStore, bookingPhotoStore)
-	bookingPlatformAdminHandler := handler.NewBookingPlatformAdminHandler(bookingConfigUseCase, bookingAccessStore)
+	bookingPlatformAdminHandler := handler.NewBookingPlatformAdminHandler(bookingConfigUseCase, bookingAccessStore, notificationUseCase)
 	tableBookingService := tablebooking.New(gormDB)
 	tableBookingHandler := handler.NewTableBookingHandler(tableBookingService, bookingAdminUseCase)
 	walkInCheckinService := walkincheckin.New(gormDB)

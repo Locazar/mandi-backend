@@ -69,6 +69,7 @@ func BookingRoutes(
 	seller := api.Group("/seller/booking", mw.AuthenticateAdmin())
 	{
 		seller.GET("/access", sellerH.GetAccess)
+		seller.POST("/access-request", sellerH.RequestAccess)
 		seller.GET("/types", sellerH.GetTypes)
 		seller.PUT("/default-type", sellerH.SetDefaultType)
 		seller.GET("/settings", sellerH.GetSettings)
@@ -137,5 +138,8 @@ func BookingPlatformAdminRoutes(
 		// The appointment types (Salon, Restaurant, …) each shop gets.
 		grp.GET("/types", h.ListTypes)
 		grp.PUT("/shops/:shop_id/types", h.SetShopTypes)
+		// Sellers asking to have booking switched on.
+		grp.GET("/access-requests", h.ListAccessRequests)
+		grp.PUT("/access-requests/:id", h.DecideAccessRequest)
 	}
 }

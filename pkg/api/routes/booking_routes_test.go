@@ -94,7 +94,7 @@ func TestBookingPlatformAdminRoutes_NoGinConflict(t *testing.T) {
 	admin.Group("/app-configs").GET("/", dummy)
 	admin.GET("/dashboard/stats", dummy)
 
-	plat := handler.NewBookingPlatformAdminHandler(nil, nil)
+	plat := handler.NewBookingPlatformAdminHandler(nil, nil, nil)
 	BookingPlatformAdminRoutes(admin, stubAdminHandler{}, plat)
 
 	want := map[string]bool{
@@ -143,7 +143,7 @@ func TestEnquiryModeAdminRoutes_NoGinConflict(t *testing.T) {
 	admin.Group("/departments").GET("/:department_id", dummy)
 	admin.Group("/platform-users").GET("/", dummy)
 	admin.GET("/dashboard/stats", dummy)
-	BookingPlatformAdminRoutes(admin, stubAdminHandler{}, handler.NewBookingPlatformAdminHandler(nil, nil))
+	BookingPlatformAdminRoutes(admin, stubAdminHandler{}, handler.NewBookingPlatformAdminHandler(nil, nil, nil))
 	EnquiryModeAdminRoutes(admin, stubAdminHandler{}, handler.NewEnquiryModeAdminHandler(nil))
 
 	want := map[string]bool{"GET /api/admin/enquiry-modes": false, "PUT /api/admin/enquiry-modes": false}

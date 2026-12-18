@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -477,9 +478,47 @@ func (h *BookingSellerHandler) GetAccess(c *gin.Context) {
 	if !ok {
 		return
 	}
+	// The shop's latest request to have booking switched on (nil if it never
+	// asked), so the seller app can show "Requested" without a second call.
+	// A read failure just leaves it out — the access answer still goes back.
+	req, err := h.access.LatestRequest(c.Request.Context(), shopID)
+	if err != nil {
+		log.Printf("[booking] GetAccess: latest request for shop %s: %v", shopID, err)
+		req = nil
+	}
 	response.SuccessResponse(c, http.StatusOK, "Booking access", gin.H{
 		"allowed": h.access.Allowed(c.Request.Context(), shopID),
+		"request": req,
 	})
+}
+
+type requestAccessBody struct {
+	Note string `json:"note"`
+}
+
+// RequestAccess lets a seller ask Locazar to switch on booking management for
+// their shop. Asking again while a request is pending returns that request.
+func (h *BookingSellerHandler) RequestAccess(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok {
+		return
+	}
+	var body requestAccessBody
+	_ = c.ShouldBindJSON(&body) // the note is optional
+	req, created, err := h.access.CreateRequest(c.Request.Context(), shopID, body.Note)
+	switch {
+	case errors.Is(err, bookingaccess.ErrAlreadyAllowed):
+		response.ErrorResponse(c, http.StatusConflict, "Booking is already enabled for your shop.", err, nil)
+		return
+	case err != nil:
+		response.ErrorResponse(c, http.StatusInternalServerError, "Couldn't send your request. Please try again.", err, nil)
+		return
+	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	response.SuccessResponse(c, status, "Request sent", gin.H{"request": req, "created": created})
 }
 
 // requireAccess refuses changes for a shop the admin hasn't enabled booking
