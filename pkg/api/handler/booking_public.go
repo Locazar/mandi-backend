@@ -149,6 +149,12 @@ func (h *BookingPublicHandler) ListShopStaff(c *gin.Context) {
 // ListShopServices returns a shop's active bookable services.
 func (h *BookingPublicHandler) ListShopServices(c *gin.Context) {
 	shopID := c.Param("shop_id")
+	if v, ok := shopServices.get(shopID); ok {
+		if cached, ok := v.([]publicBookingService); ok {
+			response.SuccessResponse(c, http.StatusOK, "Booking services", cached)
+			return
+		}
+	}
 	svcs, err := h.admin.ListServices(c.Request.Context(), shopID, true)
 	if err != nil {
 		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to list services", err, nil)
@@ -185,6 +191,9 @@ func (h *BookingPublicHandler) ListShopServices(c *gin.Context) {
 			}
 		}
 		out = append(out, publicBookingService{BookingService: s, ImageURL: images[s.SubCategoryID], Photos: photos})
+	}
+	if len(out) > 0 {
+		shopServices.put(shopID, out)
 	}
 	response.SuccessResponse(c, http.StatusOK, "Booking services", out)
 }

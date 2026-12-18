@@ -30,10 +30,15 @@ func TestWalkInCheckinHTTP(t *testing.T) {
 	}
 	down, _ := os.ReadFile("../../db/migrations/000085_walkin_checkins.down.sql")
 	up, _ := os.ReadFile("../../db/migrations/000085_walkin_checkins.up.sql")
+	down86, _ := os.ReadFile("../../db/migrations/000086_walkin_staff.down.sql")
+	up86, _ := os.ReadFile("../../db/migrations/000086_walkin_staff.up.sql")
 	db.Exec(`CREATE TABLE IF NOT EXISTS shop_details (id varchar(32) primary key, shop_name text, city text)`)
+	db.Exec(string(down86))
 	db.Exec(string(down))
-	if err := db.Exec(string(up)).Error; err != nil {
-		t.Fatal(err)
+	for _, m := range [][]byte{up, up86} {
+		if err := db.Exec(string(m)).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 	shop := fmt.Sprintf("wshop-%d", time.Now().UnixNano())
 	other := shop + "-other"
@@ -46,6 +51,7 @@ func TestWalkInCheckinHTTP(t *testing.T) {
 	as := func(c *gin.Context) { c.Set("userId", "admin1") }
 	r.POST("/pub/:shop_id", h.Submit)
 	r.GET("/sel", as, h.SellerList)
+	r.GET("/link", as, h.SellerLink)
 	r.POST("/sel/:id/:action", as, h.SellerAction)
 
 	do := func(method, path string, body any) (*httptest.ResponseRecorder, map[string]any) {
@@ -64,6 +70,20 @@ func TestWalkInCheckinHTTP(t *testing.T) {
 		_ = json.Unmarshal(w.Body.Bytes(), &out)
 		return w, out
 	}
+
+	// The QR opens the shop's name-based address, never its id.
+	if _, out := do("GET", "/link", nil); out["data"].(map[string]any)["url"] != "https://locazar.in/shop/glow-salon/walk-in" {
+		t.Fatalf("link: %v", out)
+	}
+
+	// One network cannot flood a shop's list.
+	h.perNet = newWindowLimiter(2, time.Minute)
+	for i, want := range []int{http.StatusCreated, http.StatusCreated, http.StatusTooManyRequests} {
+		if w, _ := do("POST", "/pub/"+other, map[string]string{"phone": fmt.Sprintf("981234567%d", i)}); w.Code != want {
+			t.Fatalf("limit %d: got %d want %d", i, w.Code, want)
+		}
+	}
+	h.perNet = newWindowLimiter(1000, time.Minute)
 
 	// Only the phone is required.
 	if w, _ := do("POST", "/pub/"+shop, map[string]string{"name": "Asha"}); w.Code != http.StatusBadRequest {

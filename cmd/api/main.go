@@ -7,6 +7,7 @@ import (
 	"github.com/rohit221990/mandi-backend/pkg/api/handler/request"
 	"github.com/rohit221990/mandi-backend/pkg/service/shopfeatures"
 	"github.com/rohit221990/mandi-backend/pkg/service/tablebooking"
+	"github.com/rohit221990/mandi-backend/pkg/service/walkincheckin"
 	"log"
 	"net/http"
 	"os"
@@ -144,6 +145,7 @@ func main() {
 		tablebooking.SetDefaultNotifier(tableNotifier)
 	}
 	go runTableBookingTicker(nudgeCtx, tablebooking.New(dbConn), tableNotifier)
+	go runWalkInPurge(nudgeCtx, walkincheckin.New(dbConn))
 
 	// Booking requests nobody answered in time, and offered times nobody
 	// answered, lapse here. ExpireRequests only acts on shops that turned
@@ -653,6 +655,39 @@ func runTableBookingTicker(ctx context.Context, svc *tablebooking.Service, notif
 			safe("notify", func() { svc.RunNotify(ctx, notifier) })
 		case <-hour.C:
 			safe("daily", func() { svc.RunDaily(ctx) })
+		}
+	}
+}
+
+// runWalkInPurge removes old walk-in check-ins, staff activity and dead staff
+// links once a day. It never touches anything else, and a panic is logged.
+func runWalkInPurge(ctx context.Context, svc *walkincheckin.Service) {
+	run := func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("WARN [walkin-purge]: panicked: %v", r)
+			}
+		}()
+		if n, err := svc.Purge(ctx); err != nil {
+			log.Printf("WARN [walkin-purge]: %v", err)
+		} else if n > 0 {
+			log.Printf("[walkin-purge]: removed %d old row(s)", n)
+		}
+	}
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(5 * time.Minute): // not during start-up
+	}
+	run()
+	t := time.NewTicker(24 * time.Hour)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			run()
 		}
 	}
 }

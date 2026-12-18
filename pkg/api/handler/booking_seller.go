@@ -211,6 +211,7 @@ func (h *BookingSellerHandler) EnableService(c *gin.Context) {
 		response.ErrorResponse(c, http.StatusBadRequest, "Failed to save service", err, nil)
 		return
 	}
+	invalidateShopServices(shopID)
 	response.SuccessResponse(c, http.StatusOK, "Service saved", svc)
 }
 
@@ -636,6 +637,7 @@ func (h *BookingSellerHandler) AddServicePhoto(c *gin.Context) {
 		}
 		return
 	}
+	invalidateShopServices(shopID)
 	response.SuccessResponse(c, http.StatusCreated, "Photo added", servicePhotoJSON{ID: p.ID, URL: cloud.ResolveURL(h.cloudService, key)})
 }
 
@@ -660,6 +662,7 @@ func (h *BookingSellerHandler) DeleteServicePhoto(c *gin.Context) {
 		return
 	}
 	_ = h.cloudService.DeleteObject(c.Request.Context(), key)
+	invalidateShopServices(shopID)
 	response.SuccessResponse(c, http.StatusOK, "Photo removed", nil)
 }
 

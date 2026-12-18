@@ -26,13 +26,17 @@ const (
 	MaxName     = 80
 	MaxQuery    = 500
 	MaxOccasion = 80
+	MaxParty    = 50
 	// DedupeWindow: the same phone scanning again within this window updates
 	// its waiting entry instead of adding a second one.
 	DedupeWindow = 12 * time.Hour
 	// MaxPerShopPerHour stops one shop's list being flooded.
-	MaxPerShopPerHour = 300
+	MaxPerShopPerHour = 1000
 	// ListLimit is the most rows one list call returns.
 	ListLimit = 200
+	// WaitingWindow: a guest who scanned longer ago than this has left, so
+	// they no longer count as waiting or crowd out today's guests.
+	WaitingWindow = 12 * time.Hour
 )
 
 var (
@@ -50,6 +54,9 @@ type Checkin struct {
 	Phone     string    `json:"phone"`
 	Query     string    `json:"query"`
 	Occasion  string    `json:"occasion"`
+	PartySize *int      `json:"party_size,omitempty"`
+	ServedBy  string    `json:"served_by,omitempty"`
+	BookingID *int64    `json:"booking_id,omitempty"`
 	Status    string    `json:"status"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -76,12 +83,16 @@ func clean(v string, max int) string {
 }
 
 // Submit records a customer's check-in. phone must already be normalised.
-func (s *Service) Submit(ctx context.Context, shopID, name, phone, query, occasion string) (*Checkin, error) {
+func (s *Service) Submit(ctx context.Context, shopID, name, phone, query, occasion string, party int) (*Checkin, error) {
 	shopID = strings.TrimSpace(shopID)
 	if shopID == "" || phone == "" {
 		return nil, ErrBadInput
 	}
 	name, query, occasion = clean(name, MaxName), clean(query, MaxQuery), clean(occasion, MaxOccasion)
+	var partyArg any // optional; only a sensible number is kept
+	if party >= 1 && party <= MaxParty {
+		partyArg = party
+	}
 	now := s.now()
 
 	var out Checkin
@@ -116,8 +127,8 @@ func (s *Service) Submit(ctx context.Context, shopID, name, phone, query, occasi
 				occasion = rows[0].Occasion
 			}
 			return tx.Raw(`
-				UPDATE walkin_checkins SET name = ?, query = ?, occasion = ?, updated_at = ?
-				WHERE id = ? RETURNING *`, name, query, occasion, now, rows[0].ID).Scan(&out).Error
+				UPDATE walkin_checkins SET name = ?, query = ?, occasion = ?, party_size = COALESCE(?::int, party_size), updated_at = ?
+				WHERE id = ? RETURNING *`, name, query, occasion, partyArg, now, rows[0].ID).Scan(&out).Error
 		}
 		var recent int
 		if err := tx.Raw(`SELECT COUNT(*) FROM walkin_checkins WHERE shop_id = ? AND created_at > ?`,
@@ -128,9 +139,9 @@ func (s *Service) Submit(ctx context.Context, shopID, name, phone, query, occasi
 			return ErrBusy
 		}
 		return tx.Raw(`
-			INSERT INTO walkin_checkins (shop_id, name, phone, query, occasion, status, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?) RETURNING *`,
-			shopID, name, phone, query, occasion, now, now).Scan(&out).Error
+			INSERT INTO walkin_checkins (shop_id, name, phone, query, occasion, party_size, status, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?::int, 'waiting', ?, ?) RETURNING *`,
+			shopID, name, phone, query, occasion, partyArg, now, now).Scan(&out).Error
 	})
 	if err != nil {
 		return nil, err
@@ -143,7 +154,8 @@ func (s *Service) Submit(ctx context.Context, shopID, name, phone, query, occasi
 // newest first. waiting is the count of people still waiting.
 func (s *Service) List(ctx context.Context, shopID, which string) (items []Checkin, waiting int, err error) {
 	db := s.db.WithContext(ctx)
-	if err = db.Raw(`SELECT COUNT(*) FROM walkin_checkins WHERE shop_id = ? AND status = 'waiting'`, shopID).Scan(&waiting).Error; err != nil {
+	since := s.now().Add(-WaitingWindow)
+	if err = db.Raw(`SELECT COUNT(*) FROM walkin_checkins WHERE shop_id = ? AND status = 'waiting' AND created_at > ?`, shopID, since).Scan(&waiting).Error; err != nil {
 		return nil, 0, err
 	}
 	items = []Checkin{}
@@ -154,8 +166,8 @@ func (s *Service) List(ctx context.Context, shopID, which string) (items []Check
 			ORDER BY updated_at DESC, id DESC LIMIT ?`, shopID, s.now().Add(-24*time.Hour), ListLimit).Scan(&items).Error
 	} else {
 		err = db.Raw(`
-			SELECT * FROM walkin_checkins WHERE shop_id = ? AND status = 'waiting'
-			ORDER BY created_at, id LIMIT ?`, shopID, ListLimit).Scan(&items).Error
+			SELECT * FROM walkin_checkins WHERE shop_id = ? AND status = 'waiting' AND created_at > ?
+			ORDER BY created_at, id LIMIT ?`, shopID, since, ListLimit).Scan(&items).Error
 	}
 	if err != nil {
 		return nil, 0, err
@@ -188,4 +200,48 @@ func (s *Service) Act(ctx context.Context, shopID string, id int64, action strin
 		return nil, ErrNotFound
 	}
 	return &rows[0], nil
+}
+
+// ShopName returns the shop's name and city, used to build its public address.
+func (s *Service) ShopName(ctx context.Context, shopID string) (name, city string, err error) {
+	var rows []struct{ Name, City string }
+	if err = s.db.WithContext(ctx).Raw(
+		`SELECT COALESCE(shop_name,'') AS name, COALESCE(city,'') AS city FROM shop_details WHERE id = ?`, shopID,
+	).Scan(&rows).Error; err != nil {
+		return "", "", err
+	}
+	if len(rows) == 0 {
+		return "", "", ErrNoShop
+	}
+	return rows[0].Name, rows[0].City, nil
+}
+
+// Retention: how long finished data is kept.
+const (
+	KeepCheckins = 90 * 24 * time.Hour
+	KeepLog      = 90 * 24 * time.Hour
+	KeepLinks    = 30 * 24 * time.Hour
+)
+
+// Purge deletes old check-ins, staff activity and dead staff links, a small
+// batch at a time so it never holds the database for long. It returns how
+// many rows it removed.
+func (s *Service) Purge(ctx context.Context) (int64, error) {
+	now := s.now()
+	var total int64
+	for _, q := range []struct {
+		sql string
+		arg time.Time
+	}{
+		{`DELETE FROM walkin_checkins WHERE id IN (SELECT id FROM walkin_checkins WHERE created_at < ? AND status <> 'waiting' LIMIT 2000)`, now.Add(-KeepCheckins)},
+		{`DELETE FROM walkin_staff_log WHERE id IN (SELECT id FROM walkin_staff_log WHERE created_at < ? LIMIT 2000)`, now.Add(-KeepLog)},
+		{`DELETE FROM walkin_staff_links WHERE id IN (SELECT id FROM walkin_staff_links WHERE LEAST(expires_at, COALESCE(revoked_at, expires_at)) < ? LIMIT 2000)`, now.Add(-KeepLinks)},
+	} {
+		res := s.db.WithContext(ctx).Exec(q.sql, q.arg)
+		if res.Error != nil {
+			return total, res.Error
+		}
+		total += res.RowsAffected
+	}
+	return total, nil
 }

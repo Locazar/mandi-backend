@@ -25,7 +25,7 @@ func TestWalkInCheckinRoutes_NoGinConflict(t *testing.T) {
 	BookingRoutes(api, mw, handler.NewBookingPublicHandler(nil, nil, nil, "s", nil, nil, nil),
 		handler.NewBookingSellerHandler(nil, nil, nil, "s", nil, nil, nil))
 	TableBookingRoutes(api, mw, handler.NewTableBookingHandler(nil, nil))
-	WalkInCheckinRoutes(api, mw, handler.NewWalkInCheckinHandler(nil, nil))
+	WalkInCheckinRoutes(api, mw, handler.NewWalkInCheckinHandler(nil, nil), handler.NewWalkInStaffHandler(nil, nil, nil))
 
 	have := map[string]bool{}
 	for _, r := range engine.Routes() {
@@ -34,7 +34,12 @@ func TestWalkInCheckinRoutes_NoGinConflict(t *testing.T) {
 	for _, w := range []string{
 		"POST /api/walk-in-checkins/shops/:shop_id",
 		"GET /api/seller/walk-in-checkins",
+		"GET /api/seller/walk-in-checkins/link",
 		"POST /api/seller/walk-in-checkins/:id/:action",
+		"POST /api/seller/walk-in-staff",
+		"GET /api/walk-in-staff/:token/board",
+		"POST /api/walk-in-staff/:token/walk-ins/:id/seat",
+		"POST /api/walk-in-staff/:token/bookings/:id/:action",
 	} {
 		if !have[w] {
 			t.Errorf("route missing: %s", w)

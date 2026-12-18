@@ -1,0 +1,250 @@
+package handler
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+	"github.com/rohit221990/mandi-backend/pkg/api/handler/response"
+	"github.com/rohit221990/mandi-backend/pkg/domain"
+	"github.com/rohit221990/mandi-backend/pkg/service/bookingaccess"
+	"github.com/rohit221990/mandi-backend/pkg/service/cloud"
+	"github.com/rohit221990/mandi-backend/pkg/service/servicetypes"
+	"github.com/rohit221990/mandi-backend/pkg/service/shopfeatures"
+	"github.com/rohit221990/mandi-backend/pkg/usecase/interfaces"
+)
+
+// ServiceTypeHandler serves services that are not products. The admin marks
+// sub-categories as services; a seller whose plan includes the feature picks
+// one and adds it with its duration, price and place, with no product
+// registered first. It is a paid feature (services_standalone).
+//
+// Everything is additive: it reads the admin's list, links the shop to the
+// chosen type and then uses the same EnableService call the seller app already
+// uses, so a service added this way is an ordinary booking service.
+type ServiceTypeHandler struct {
+	types  *servicetypes.Store
+	admin  interfaces.BookingAdminUseCase
+	access *bookingaccess.Store
+	cloud  cloud.CloudService
+}
+
+func NewServiceTypeHandler(t *servicetypes.Store, admin interfaces.BookingAdminUseCase, access *bookingaccess.Store, cl cloud.CloudService) *ServiceTypeHandler {
+	return &ServiceTypeHandler{types: t, admin: admin, access: access, cloud: cl}
+}
+
+func (h *ServiceTypeHandler) sellerShop(c *gin.Context) (string, bool) {
+	adminID := c.GetString("userId")
+	if adminID == "" {
+		wicErr(c, http.StatusUnauthorized, "UNAUTHENTICATED", "Please sign in")
+		return "", false
+	}
+	shop, err := h.admin.ShopIDForAdmin(c.Request.Context(), adminID)
+	if err != nil || shop == "" {
+		wicErr(c, http.StatusNotFound, "NOT_FOUND", "No shop found for this seller")
+		return "", false
+	}
+	return shop, true
+}
+
+func (h *ServiceTypeHandler) imageURL(key string) string {
+	if h.cloud == nil || key == "" {
+		return key
+	}
+	return cloud.ResolveURL(h.cloud, key)
+}
+
+// sellerType is one entry of the seller's picker.
+type sellerType struct {
+	servicetypes.Type
+	// Added is true when the shop already has this service.
+	Added bool `json:"added"`
+	// Enabled is true when that service is switched on for customers.
+	Enabled bool `json:"enabled"`
+}
+
+// List returns the service types a seller can add. feature_enabled tells the
+// app whether to show the picker or a locked card; a shop without the feature
+// gets no types, so the list can never be used to add one.
+func (h *ServiceTypeHandler) List(c *gin.Context) {
+	shop, ok := h.sellerShop(c)
+	if !ok {
+		return
+	}
+	ctx := c.Request.Context()
+	if !shopfeatures.Enabled(ctx, shop, shopfeatures.ServicesStandalone) {
+		response.SuccessResponse(c, http.StatusOK, "Service types", gin.H{"feature_enabled": false, "types": []sellerType{}})
+		return
+	}
+	types, err := h.types.List(ctx)
+	if err != nil {
+		wicErr(c, http.StatusInternalServerError, "INTERNAL", "Could not load the service list")
+		return
+	}
+	have := map[string]bool{} // sub-category id -> enabled
+	if svcs, err := h.admin.ListServices(ctx, shop, false); err == nil {
+		for _, s := range svcs {
+			have[s.SubCategoryID] = s.Active
+		}
+	}
+	out := make([]sellerType, 0, len(types))
+	for _, t := range types {
+		t.ImageURL = h.imageURL(t.ImageURL)
+		on, added := have[t.ID]
+		out = append(out, sellerType{Type: t, Added: added, Enabled: added && on})
+	}
+	response.SuccessResponse(c, http.StatusOK, "Service types", gin.H{"feature_enabled": true, "types": out})
+}
+
+type addServiceTypeRequest struct {
+	Name            string  `json:"name"`
+	Mode            string  `json:"mode"`
+	MenuDurationMin int     `json:"menu_duration_min"`
+	PriceMinor      int64   `json:"price_minor"`
+	Location        string  `json:"location"`
+	Active          *bool   `json:"active"`
+	SlotStepMin     *int    `json:"slot_step_min"`
+	AppointmentType *string `json:"appointment_type"`
+}
+
+// Add links the shop to the service type and creates (or updates) the booking
+// service. It is safe to repeat: both steps are idempotent, so a retry after a
+// dropped connection changes nothing twice.
+func (h *ServiceTypeHandler) Add(c *gin.Context) {
+	shop, ok := h.sellerShop(c)
+	if !ok {
+		return
+	}
+	ctx := c.Request.Context()
+	if !shopfeatures.Enabled(ctx, shop, shopfeatures.ServicesStandalone) {
+		wicErr(c, http.StatusForbidden, "FEATURE_DISABLED", "Adding services is not part of your plan. Upgrade your plan to use it.")
+		return
+	}
+	if !h.access.Allowed(ctx, shop) {
+		wicErr(c, http.StatusForbidden, "FEATURE_DISABLED", "Appointments aren't enabled for your shop yet. Please contact Locazar support.")
+		return
+	}
+	var req addServiceTypeRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		wicErr(c, http.StatusBadRequest, "BAD_REQUEST", "Please check the details and try again")
+		return
+	}
+	id := strings.TrimSpace(c.Param("sub_category_id"))
+	t, err := h.types.Get(ctx, id)
+	if err != nil {
+		if errors.Is(err, servicetypes.ErrNotFound) {
+			wicErr(c, http.StatusNotFound, "NOT_FOUND", "That service is not available")
+			return
+		}
+		wicErr(c, http.StatusInternalServerError, "INTERNAL", "Could not add the service")
+		return
+	}
+
+	mode := domain.BookingMode(strings.ToUpper(strings.TrimSpace(req.Mode)))
+	if mode == "" {
+		mode = domain.BookingMode("SLOT")
+	}
+	if !mode.Valid() {
+		wicErr(c, http.StatusBadRequest, "BAD_REQUEST", "That booking style is not supported")
+		return
+	}
+	if req.MenuDurationMin == 0 {
+		req.MenuDurationMin = 30
+	}
+	if req.MenuDurationMin < 5 || req.MenuDurationMin > 1440 {
+		wicErr(c, http.StatusBadRequest, "BAD_REQUEST", "Duration must be between 5 minutes and 24 hours")
+		return
+	}
+	if req.PriceMinor < 0 || req.PriceMinor > 100000000 {
+		wicErr(c, http.StatusBadRequest, "BAD_REQUEST", "Please enter a valid price")
+		return
+	}
+	loc := domain.ServiceLocation(strings.ToUpper(strings.TrimSpace(req.Location)))
+	if loc == "" {
+		loc = domain.LocationInShop
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = t.Name
+	}
+	if len([]rune(name)) > 100 {
+		wicErr(c, http.StatusBadRequest, "BAD_REQUEST", "The name is too long")
+		return
+	}
+	active := true
+	if req.Active != nil {
+		active = *req.Active
+	}
+	if req.AppointmentType != nil {
+		key := strings.ToUpper(strings.TrimSpace(*req.AppointmentType))
+		if key != "" && !h.access.HasType(ctx, shop, key) {
+			wicErr(c, http.StatusBadRequest, "BAD_REQUEST", "That appointment type isn't enabled for your shop")
+			return
+		}
+		req.AppointmentType = &key
+	}
+
+	if err := h.types.Attach(ctx, shop, id); err != nil {
+		wicErr(c, http.StatusInternalServerError, "INTERNAL", "Could not add the service")
+		return
+	}
+	svc, err := h.admin.EnableService(ctx, interfaces.EnableServiceInput{
+		ShopID:          shop,
+		SubCategoryID:   id,
+		Name:            name,
+		Mode:            mode,
+		MenuDurationMin: req.MenuDurationMin,
+		PriceMinor:      req.PriceMinor,
+		Location:        loc,
+		Active:          active,
+		SlotStepMin:     req.SlotStepMin,
+		AppointmentType: req.AppointmentType,
+	})
+	if err != nil {
+		wicErr(c, http.StatusBadRequest, "BAD_REQUEST", "Could not save the service. Please check the details.")
+		return
+	}
+	invalidateShopServices(shop)
+	response.SuccessResponse(c, http.StatusOK, "Service saved", svc)
+}
+
+// ── Admin portal ────────────────────────────────────────────────────────────
+
+// AdminList lists sub-categories with their kind so the admin can mark which
+// are services. ?q= filters by name, ?kind= by kind, ?limit= caps the rows.
+func (h *ServiceTypeHandler) AdminList(c *gin.Context) {
+	limit, _ := strconv.Atoi(c.Query("limit"))
+	rows, err := h.types.AdminList(c.Request.Context(), c.Query("q"), c.Query("kind"), limit)
+	if err != nil {
+		wicErr(c, http.StatusInternalServerError, "INTERNAL", "Could not load sub-categories")
+		return
+	}
+	for i := range rows {
+		rows[i].ImageURL = h.imageURL(rows[i].ImageURL)
+	}
+	response.SuccessResponse(c, http.StatusOK, "Sub-categories", rows)
+}
+
+// AdminSetKind marks one sub-category as a product or a service.
+func (h *ServiceTypeHandler) AdminSetKind(c *gin.Context) {
+	var in struct {
+		Kind string `json:"kind"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil {
+		wicErr(c, http.StatusBadRequest, "BAD_REQUEST", "kind is required")
+		return
+	}
+	err := h.types.SetKind(c.Request.Context(), c.Param("sub_category_id"), strings.TrimSpace(in.Kind))
+	switch {
+	case err == nil:
+		response.SuccessResponse(c, http.StatusOK, "Saved")
+	case errors.Is(err, servicetypes.ErrBadKind):
+		wicErr(c, http.StatusBadRequest, "BAD_REQUEST", "kind must be product or service")
+	case errors.Is(err, servicetypes.ErrNotFound):
+		wicErr(c, http.StatusNotFound, "NOT_FOUND", "Sub-category not found")
+	default:
+		wicErr(c, http.StatusInternalServerError, "INTERNAL", "Could not save")
+	}
+}

@@ -5,10 +5,12 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rohit221990/mandi-backend/pkg/service/walkincheckin"
 	"github.com/rohit221990/mandi-backend/pkg/usecase/interfaces"
+	"github.com/rohit221990/mandi-backend/pkg/utils"
 )
 
 // WalkInCheckinHandler serves the walk-in QR: the public form a customer
@@ -17,10 +19,13 @@ import (
 type WalkInCheckinHandler struct {
 	svc   *walkincheckin.Service
 	admin interfaces.BookingAdminUseCase
+	// perNet limits the public form per network and shop. It is generous
+	// because a whole dining room shares the restaurant's Wi-Fi address.
+	perNet *windowLimiter
 }
 
 func NewWalkInCheckinHandler(svc *walkincheckin.Service, admin interfaces.BookingAdminUseCase) *WalkInCheckinHandler {
-	return &WalkInCheckinHandler{svc: svc, admin: admin}
+	return &WalkInCheckinHandler{svc: svc, admin: admin, perNet: newWindowLimiter(60, 10*time.Minute)}
 }
 
 func wicErr(c *gin.Context, status int, code, msg string) {
@@ -34,9 +39,14 @@ func (h *WalkInCheckinHandler) Submit(c *gin.Context) {
 		Phone    string `json:"phone"`
 		Query    string `json:"query"`
 		Occasion string `json:"occasion"`
+		Party    int    `json:"party_size"`
 	}
 	if err := c.ShouldBindJSON(&in); err != nil {
 		wicErr(c, http.StatusBadRequest, "INVALID_INPUT", "Invalid request")
+		return
+	}
+	if !h.perNet.allow(c.ClientIP() + "|" + c.Param("shop_id")) {
+		wicErr(c, http.StatusTooManyRequests, "BUSY", "Too many check-ins from this network right now. Please tell the staff.")
 		return
 	}
 	phone, ok := normalizeIndianMobile(in.Phone)
@@ -44,7 +54,7 @@ func (h *WalkInCheckinHandler) Submit(c *gin.Context) {
 		wicErr(c, http.StatusBadRequest, "INVALID_PHONE", errPhoneInvalid.Error())
 		return
 	}
-	got, err := h.svc.Submit(c.Request.Context(), c.Param("shop_id"), in.Name, phone, in.Query, in.Occasion)
+	got, err := h.svc.Submit(c.Request.Context(), c.Param("shop_id"), in.Name, phone, in.Query, in.Occasion, in.Party)
 	switch {
 	case err == nil:
 		// Only what the customer needs back; never the seller's list.
@@ -113,4 +123,19 @@ func (h *WalkInCheckinHandler) SellerAction(c *gin.Context) {
 	default:
 		wicErr(c, http.StatusInternalServerError, "INTERNAL", "Something went wrong. Please try again.")
 	}
+}
+
+// SellerLink is the address the shop's walk-in QR code should open: the
+// shop's own page address (its name, not its id) plus /walk-in.
+func (h *WalkInCheckinHandler) SellerLink(c *gin.Context) {
+	shop, ok := h.sellerShop(c)
+	if !ok {
+		return
+	}
+	name, city, err := h.svc.ShopName(c.Request.Context(), shop)
+	if err != nil {
+		wicErr(c, http.StatusInternalServerError, "INTERNAL", "Something went wrong. Please try again.")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"url": utils.ShopPublicURL(shop, name, city) + "/walk-in"}})
 }

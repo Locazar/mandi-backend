@@ -523,3 +523,55 @@ func (s *Service) SlotsForDay(ctx context.Context, shopID, date string) ([]Slot,
 	}
 	return out, nil
 }
+
+// WalkInSlot picks the table slot a guest who is here now is seated in: the
+// latest open slot that has started (within the last 3 hours) and still has
+// room for the party, else the next open slot within the hour. Staff without
+// the seller app cannot choose a slot, so this does it for them.
+func (s *Service) WalkInSlot(ctx context.Context, shopID string, party int) (int64, error) {
+	now := s.now().In(s.loc(ctx, shopID))
+	slots, err := s.SlotsForDay(ctx, shopID, now.Format("2006-01-02"))
+	if err != nil {
+		return 0, err
+	}
+	at := func(hhmm string) (time.Time, bool) {
+		t, err := time.ParseInLocation("15:04", hhmm, now.Location())
+		if err != nil {
+			return time.Time{}, false
+		}
+		return time.Date(now.Year(), now.Month(), now.Day(), t.Hour(), t.Minute(), 0, 0, now.Location()), true
+	}
+	var best, later int64
+	var bestT, laterT time.Time
+	for _, sl := range slots {
+		if sl.Status != "open" || sl.Available < party {
+			continue
+		}
+		t, ok := at(sl.Time)
+		if !ok {
+			continue
+		}
+		switch {
+		case !t.After(now) && now.Sub(t) <= 3*time.Hour:
+			if best == 0 || t.After(bestT) {
+				best, bestT = sl.ID, t
+			}
+		case t.After(now) && t.Sub(now) <= time.Hour:
+			if later == 0 || t.Before(laterT) {
+				later, laterT = sl.ID, t
+			}
+		}
+	}
+	switch {
+	case best != 0:
+		return best, nil
+	case later != 0:
+		return later, nil
+	}
+	return 0, newErr(CodeSlotFull, "There is no free table for that many guests right now. Ask the manager.")
+}
+
+// LocalDate is today's date (YYYY-MM-DD) where the restaurant is.
+func (s *Service) LocalDate(ctx context.Context, shopID string) string {
+	return s.now().In(s.loc(ctx, shopID)).Format("2006-01-02")
+}

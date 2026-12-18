@@ -24,6 +24,8 @@ const (
 	TableReviews       = "table_reviews"
 	TableWalkInReserve = "table_walkin_reserve"
 	ServicePhotos      = "service_photos"
+	WalkInStaff        = "walkin_staff"
+	ServicesStandalone = "services_standalone"
 )
 
 // Feature describes one sellable feature.
@@ -40,6 +42,8 @@ var Catalog = []Feature{
 	{TableBilling, "Billing", "Enter what each visit was billed and see the day's total.", "Restaurant"},
 	{TableReviews, "Guest reviews", "Guests rate their visit and the restaurant replies.", "Restaurant"},
 	{TableWalkInReserve, "Walk-in seat reserve", "Keep a share of every slot back from online booking for walk-ins.", "Restaurant"},
+	{WalkInStaff, "Staff board", "A private link so staff without the app can see walk-in guests and seat them.", "Restaurant"},
+	{ServicesStandalone, "Add services without products", "Let the shop add bookable services from the admin's service list, without registering a product first.", "Appointments"},
 	{ServicePhotos, "Service photos", "Photos for each appointment service, shown on the booking page.", "Appointments"},
 }
 
