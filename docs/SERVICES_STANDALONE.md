@@ -21,13 +21,21 @@ A seller can still add a product under Services in the Add Products screen (now 
 - `GET /api/seller/service-types`: `feature_enabled` plus the list, each with `added` / `enabled`.
 - `POST /api/seller/service-types/:sub_category_id`: `name`, `menu_duration_min` (5-1440), `price_minor`, `location`, `active`.
 - Both need the feature; `POST` also needs appointment booking enabled for the shop.
-- No database migration is needed.
+- Migration `000088_service_attributes` is needed (see Attributes).
+
+## Attributes (details per service)
+- The questions are the attributes already used for products (`sub_type_attributes` / `sub_type_attribute_options`), read per sub-category. Types: dropdown, number, text. The admin can edit them in the existing Catalog attribute screens.
+- Migration `000088_service_attributes` adds `booking_services.attributes` (an ordered list of `{name, value}`, default `[]`) and seeds 186 attributes for 41 Services sub-categories, from `scripts/gen_service_attributes_migration.py`. **Spa & Massage gets none.** Anything that already exists (Repair's Inspection Fee, Fee per day, Fee per hour, Booking Fee) is kept and never duplicated. All seeded attributes are optional.
+- Seeded rows have ids starting `sta_svcattr_` / `stao_svcopt_`, so the down migration removes exactly those. Sub-categories are matched by name inside the Services department; a name that is not found is skipped.
+- The seller's add form asks the type's questions; answers are checked on the server (option must be listed, number must be a number, text at most 200 characters, required ones present) before anything is written. Unknown names are ignored.
+- The customer shop page shows up to 4 details on each service card, then "+N more". Customer API: `GET /api/booking/shops/:id/services` now includes `attributes`.
+- Because these live in the product attribute tables, a product added under a Services sub-category through Add Products is asked the same questions.
 
 ## Rules
 - Adding twice is harmless (both steps are idempotent), so a retry after a dropped connection is safe.
 - A plan that lapses keeps its existing services bookable; the seller just cannot add new ones.
 - Adding does not check the Services list again at the app; the server re-reads the chosen type from the database, so a type the admin has just switched off cannot be added even if the app still shows it.
-- Not built (decided for a later release): admin-defined attributes per service, services in search or the home feed, a per-plan service limit, an Enquire button.
+- Not built (decided for a later release): editing a service's details after it is added, services in search or the home feed, a per-plan service limit, an Enquire button.
 
 ## Cache
 No Redis; the same in-process style as the rest of the backend.
@@ -37,7 +45,8 @@ No Redis; the same in-process style as the rest of the backend.
 - Not cached: slot availability, the seller's own lists, and the feature check beyond its existing 30 seconds.
 
 ## Deploy
-1. Deploy the backend (no migration).
-2. Deploy the seller app.
-3. In the admin portal add sub-categories under Services if the department is empty, then tick the feature on a plan (or one shop) and check it from the seller app.
-Rollback: deploy the previous images. Nothing is stored that needs cleaning up.
+1. Run migration `000088_service_attributes` (adds one column, seeds attributes; safe to run twice).
+2. Deploy the backend.
+3. Deploy the seller app and the customer web app.
+4. In the admin portal add sub-categories under Services if the department is empty, then tick the feature on a plan (or one shop) and check it from the seller app.
+Rollback: deploy the previous images. The migration's down file removes the seeded attributes and the column (values sellers entered go with it).

@@ -12,6 +12,7 @@ import (
 	"github.com/rohit221990/mandi-backend/pkg/domain"
 	"github.com/rohit221990/mandi-backend/pkg/service/bookingphotos"
 	"github.com/rohit221990/mandi-backend/pkg/service/cloud"
+	"github.com/rohit221990/mandi-backend/pkg/service/servicetypes"
 	"github.com/rohit221990/mandi-backend/pkg/service/shopfeatures"
 	"github.com/rohit221990/mandi-backend/pkg/usecase"
 	"github.com/rohit221990/mandi-backend/pkg/usecase/interfaces"
@@ -182,6 +183,13 @@ func (h *BookingPublicHandler) ListShopServices(c *gin.Context) {
 	if shopfeatures.Enabled(c.Request.Context(), shopID, shopfeatures.ServicePhotos) {
 		uploaded, _ = h.photos.List(c.Request.Context(), ids)
 	}
+	// What the seller filled in for each service (best-effort, like the photos).
+	answers := map[string][]servicetypes.Value{}
+	if st := servicetypes.Default(); st != nil {
+		if a, err := st.ServiceValues(c.Request.Context(), ids); err == nil {
+			answers = a
+		}
+	}
 	out := make([]publicBookingService, 0, len(svcs))
 	for _, s := range svcs {
 		photos := []string{}
@@ -190,7 +198,11 @@ func (h *BookingPublicHandler) ListShopServices(c *gin.Context) {
 				photos = append(photos, u)
 			}
 		}
-		out = append(out, publicBookingService{BookingService: s, ImageURL: images[s.SubCategoryID], Photos: photos})
+		attrs := answers[s.ID]
+		if attrs == nil {
+			attrs = []servicetypes.Value{}
+		}
+		out = append(out, publicBookingService{BookingService: s, ImageURL: images[s.SubCategoryID], Photos: photos, Attributes: attrs})
 	}
 	if len(out) > 0 {
 		shopServices.put(shopID, out)
@@ -204,6 +216,9 @@ type publicBookingService struct {
 	ImageURL string `json:"image_url"`
 	// Photos are the pictures the seller uploaded for this service.
 	Photos []string `json:"photos"`
+	// Attributes are the details the seller filled in (for example "Serves:
+	// Women"), in the order the admin set.
+	Attributes []servicetypes.Value `json:"attributes"`
 }
 
 // bookableRef marks one active, bookable service for the customer home feed.

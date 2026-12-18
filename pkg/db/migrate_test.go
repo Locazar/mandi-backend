@@ -1,6 +1,8 @@
 package db
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/golang-migrate/migrate/v4/source/iofs"
@@ -51,5 +53,61 @@ func TestLegacyMigrationsFSNotEmpty(t *testing.T) {
 	}
 	if !up {
 		t.Fatal("legacy compatibility migration not embedded")
+	}
+}
+
+// TestMigrationsAreContiguousAndPaired guards the failure that took the API
+// down in production ("no migration found for version 87: read down for
+// version 87 migrations: file does not exist"). A database records the highest
+// version it applied; if that number later has no files in the code (deleted,
+// or re-numbered after it was already run), the app cannot start. So every
+// version from 1 up must exist exactly once, with both an up and a down file.
+//
+// A migration number that has been handed to anyone to run must never be
+// deleted or reused: add a new, higher number instead.
+func TestMigrationsAreContiguousAndPaired(t *testing.T) {
+	entries, err := migrationsFS.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type pair struct{ up, down int }
+	byVersion := map[int]*pair{}
+	max := 0
+	for _, e := range entries {
+		name := e.Name()
+		var v int
+		if _, err := fmt.Sscanf(name, "%06d_", &v); err != nil {
+			t.Errorf("unexpected file in migrations: %s", name)
+			continue
+		}
+		p := byVersion[v]
+		if p == nil {
+			p = &pair{}
+			byVersion[v] = p
+		}
+		switch {
+		case strings.HasSuffix(name, ".up.sql"):
+			p.up++
+		case strings.HasSuffix(name, ".down.sql"):
+			p.down++
+		default:
+			t.Errorf("unexpected file in migrations: %s", name)
+		}
+		if v > max {
+			max = v
+		}
+	}
+	for v := 1; v <= max; v++ {
+		p := byVersion[v]
+		if p == nil {
+			t.Errorf("version %d has no files", v)
+			continue
+		}
+		if p.up != 1 || p.down != 1 {
+			t.Errorf("version %d needs exactly one up and one down file (up=%d down=%d)", v, p.up, p.down)
+		}
+	}
+	if max < 88 {
+		t.Errorf("newest migration is %d; versions up to 88 have already been run and must stay", max)
 	}
 }

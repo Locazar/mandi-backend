@@ -57,6 +57,16 @@ func testDB(t *testing.T) *gorm.DB {
 		department_id varchar(32) not null, category_id varchar(32) not null, sub_category_id varchar(32) not null,
 		created_at timestamptz not null default now(), updated_at timestamptz not null default now());
 	CREATE UNIQUE INDEX uidx_sd ON shop_departments (shop_id, department_id, category_id, sub_category_id);
+	CREATE TABLE sub_type_attributes (
+		id varchar(32) primary key, sub_category_id varchar(32) not null references sub_categories(id) on delete cascade,
+		field_name varchar(50) not null, field_type varchar(20) not null
+			check (field_type in ('dropdown','number','text','select','boolean')),
+		is_required boolean not null default true, sort_order int not null default 0);
+	CREATE TABLE sub_type_attribute_options (
+		id varchar(32) primary key, sub_type_attribute_id varchar(32) not null references sub_type_attributes(id) on delete cascade,
+		option_value varchar(50) not null, sort_order int not null default 0);
+	CREATE TABLE booking_services (id varchar(32) primary key, shop_id varchar(32), sub_category_id varchar(32),
+		updated_at timestamptz default now());
 	-- The department is written the way a careless admin might: odd case, spaces.
 	INSERT INTO departments VALUES ('d_srv',' SERVICES ',1), ('d_fash','Fashion',2);
 	INSERT INTO categories VALUES ('c_hair','Hair',1), ('c_cloth','Clothes',2);

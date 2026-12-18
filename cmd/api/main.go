@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"github.com/rohit221990/mandi-backend/pkg/api/handler/request"
+	"github.com/rohit221990/mandi-backend/pkg/service/servicetypes"
 	"github.com/rohit221990/mandi-backend/pkg/service/shopfeatures"
 	"github.com/rohit221990/mandi-backend/pkg/service/tablebooking"
 	"github.com/rohit221990/mandi-backend/pkg/service/walkincheckin"
@@ -80,6 +81,7 @@ func main() {
 	presence.Init(dbConn)
 	// Sellable features: the admin's per-shop choices and subscription plans.
 	shopfeatures.SetDefault(shopfeatures.New(dbConn))
+	servicetypes.SetDefault(servicetypes.New(dbConn))
 
 	server, err := di.InitializeApi(cfg)
 	if err != nil {

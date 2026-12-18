@@ -39,6 +39,8 @@ type Type struct {
 	CategoryName   string `json:"category_name"`
 	DepartmentID   string `json:"department_id"`
 	DepartmentName string `json:"department_name"`
+	// Attributes are the questions asked when this service is added.
+	Attributes []Attribute `json:"attributes" gorm:"-"`
 }
 
 // Store reads the catalog of service types and links shops to them.
@@ -95,6 +97,20 @@ func (s *Store) List(ctx context.Context) ([]Type, error) {
 	if err != nil {
 		return nil, err
 	}
+	ids := make([]string, 0, len(rows))
+	for _, r := range rows {
+		ids = append(ids, r.ID)
+	}
+	attrs, err := s.attributesFor(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		rows[i].Attributes = attrs[rows[i].ID]
+		if rows[i].Attributes == nil {
+			rows[i].Attributes = []Attribute{}
+		}
+	}
 	s.mu.Lock()
 	s.list, s.at, s.valid = rows, s.now(), true
 	s.mu.Unlock()
@@ -111,6 +127,14 @@ func (s *Store) Get(ctx context.Context, id string) (*Type, error) {
 	}
 	if len(rows) == 0 {
 		return nil, ErrNotFound
+	}
+	attrs, err := s.attributesFor(ctx, []string{rows[0].ID})
+	if err != nil {
+		return nil, err
+	}
+	rows[0].Attributes = attrs[rows[0].ID]
+	if rows[0].Attributes == nil {
+		rows[0].Attributes = []Attribute{}
 	}
 	return &rows[0], nil
 }

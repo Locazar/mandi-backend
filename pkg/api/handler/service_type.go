@@ -106,6 +106,8 @@ type addServiceTypeRequest struct {
 	Active          *bool   `json:"active"`
 	SlotStepMin     *int    `json:"slot_step_min"`
 	AppointmentType *string `json:"appointment_type"`
+	// Attributes are the answers to the type's questions, by attribute name.
+	Attributes map[string]any `json:"attributes"`
 }
 
 // Add links the shop to the service type and creates (or updates) the booking
@@ -185,6 +187,18 @@ func (h *ServiceTypeHandler) Add(c *gin.Context) {
 		req.AppointmentType = &key
 	}
 
+	// Check the answers before anything is written, so a bad value leaves nothing behind.
+	values, err := servicetypes.BuildValues(t.Attributes, req.Attributes)
+	if err != nil {
+		var bad *servicetypes.BadAttributeError
+		if errors.As(err, &bad) {
+			wicErr(c, http.StatusBadRequest, "BAD_REQUEST", bad.Msg)
+		} else {
+			wicErr(c, http.StatusBadRequest, "BAD_REQUEST", "Please check the details and try again")
+		}
+		return
+	}
+
 	if err := h.types.Attach(ctx, shop, id); err != nil {
 		wicErr(c, http.StatusInternalServerError, "INTERNAL", "Could not add the service")
 		return
@@ -204,6 +218,15 @@ func (h *ServiceTypeHandler) Add(c *gin.Context) {
 	if err != nil {
 		wicErr(c, http.StatusBadRequest, "BAD_REQUEST", "Could not save the service. Please check the details.")
 		return
+	}
+	// Answers are saved only when there are some, so a type with no attributes
+	// never touches the column.
+	if len(values) > 0 {
+		if err := h.types.SaveValues(ctx, shop, id, values); err != nil {
+			// The service exists; repeating the request saves the answers.
+			wicErr(c, http.StatusInternalServerError, "INTERNAL", "The service was added but its details could not be saved. Please try again.")
+			return
+		}
 	}
 	invalidateShopServices(shop)
 	response.SuccessResponse(c, http.StatusOK, "Service saved", svc)
