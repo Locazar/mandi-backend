@@ -22,7 +22,7 @@ type AdminRepository interface {
 
 	//stock side
 	FindStockBySKU(ctx context.Context, sku string) (stock response.Stock, err error)
-	VerifyShop(ctx context.Context, shopVerification request.ShopVerification, verificationStatus bool) error
+	VerifyShop(ctx context.Context, shopVerification request.ShopVerification, verified bool, live bool) error
 	// SubmitShopForReview is the seller-facing counterpart to VerifyShop: it
 	// records the seller's self-reported document flags and moves the shop
 	// into under_review, without touching shop_verification_status (only an

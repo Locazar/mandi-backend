@@ -92,6 +92,26 @@ func (c *middleware) authorize(tokenUser token.UserType) gin.HandlerFunc {
 			return
 		}
 
+		if c.accountGate != nil {
+			closed, gateErr := c.accountGate.IsClosed(ctx.Request.Context(), verifyRes.UserID)
+			switch {
+			case gateErr != nil:
+				// Fail open: a database hiccup must not sign everyone out.
+				applogger.SecurityEvent(ctx, applogger.EventSecurityAuthFailed,
+					zap.String("reason", "account_gate_unavailable"),
+					zap.Error(gateErr),
+				).Warn("auth: could not check whether the account is deleted; allowing")
+			case closed:
+				applogger.SecurityEvent(ctx, applogger.EventSecurityAuthFailed,
+					zap.String("reason", "account_deleted"),
+					zap.String("token_user_type", string(tokenUser)),
+				).Warn("auth rejected: account deleted")
+				response.ErrorResponse(ctx, http.StatusUnauthorized, "This account has been deleted", errors.New("account deleted"), nil)
+				ctx.Abort()
+				return
+			}
+		}
+
 		ctx.Set("userId", verifyRes.UserID)
 	}
 }

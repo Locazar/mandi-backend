@@ -76,6 +76,12 @@ func BookingRoutes(
 	}
 
 	// ── Seller ───────────────────────────────────────────────────────────
+	// The shop's public share link (name-based, no internal id) for the
+	// seller app's "Share my shop" card. Own prefix, so it cannot collide.
+	api.Group("/seller/shop", mw.AuthenticateAdmin()).GET("/share-link", sellerH.ShopShareLink)
+	// The seller deletes their own account (store requirement).
+	api.Group("/seller/account", mw.AuthenticateAdmin()).POST("/delete", sellerH.DeleteAccount)
+
 	seller := api.Group("/seller/booking", mw.AuthenticateAdmin())
 	{
 		seller.GET("/access", sellerH.GetAccess)

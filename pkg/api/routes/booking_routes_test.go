@@ -42,6 +42,7 @@ func TestBookingRoutes_NoGinConflict(t *testing.T) {
 	// The service-desk and feedback routes must be in the tree.
 	want := map[string]bool{
 		"POST /api/seller/booking/walk-ins":                 false,
+		"POST /api/seller/account/delete":                   false,
 		"POST /api/seller/booking/assignments/:id":          false,
 		"GET /api/seller/booking/visits/:id":                false,
 		"PUT /api/seller/booking/visits/:id":                false,

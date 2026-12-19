@@ -28,6 +28,7 @@ func testDB(t *testing.T) *gorm.DB {
 		`ALTER TABLE shop_details ADD COLUMN IF NOT EXISTS admin_id varchar(32)`,
 		`CREATE TABLE IF NOT EXISTS subscription_plans (id varchar(32) primary key, name text)`,
 		`CREATE TABLE IF NOT EXISTS user_subscriptions (id varchar(32) primary key, user_id varchar(32), plan_id varchar(32), is_active boolean, start_date timestamptz, end_date timestamptz)`,
+		`CREATE TABLE IF NOT EXISTS booking_shop_types (shop_id varchar(32) NOT NULL, type_key varchar(40) NOT NULL, is_default boolean NOT NULL DEFAULT FALSE, updated_by varchar(64) NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT NOW(), PRIMARY KEY (shop_id, type_key))`,
 	} {
 		if err := db.Exec(q).Error; err != nil {
 			t.Fatal(err)
@@ -57,6 +58,8 @@ func setup(t *testing.T) fx {
 	f := fx{s: New(db), db: db, shop: fmt.Sprintf("shp%d", n), admin: fmt.Sprintf("adm%d", n), plan: fmt.Sprintf("pln%d", n)}
 	db.Exec(`INSERT INTO shop_details (id, admin_id, shop_name, city) VALUES (?,?,?,?)`, f.shop, f.admin, "Spice Hub", "Jaipur")
 	db.Exec(`INSERT INTO subscription_plans (id, name) VALUES (?,?)`, f.plan, "Gold")
+	// Spice Hub is a restaurant.
+	db.Exec(`INSERT INTO booking_shop_types (shop_id, type_key) VALUES (?, 'RESTAURANT')`, f.shop)
 	return f
 }
 
@@ -218,5 +221,47 @@ func TestMigration_ExistingShopsKeepTheirFeatures(t *testing.T) {
 		if k != ServicePhotos && s.Enabled(ctx, b, k) {
 			t.Errorf("a shop that had table booking switched off gained %s", k)
 		}
+	}
+}
+
+func TestFeatures_PlanGivesTableFeaturesOnlyToRestaurants(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	// Raju Furniture: same plan, but only the Salon type.
+	furniture := f.shop + "f"
+	f.db.Exec(`INSERT INTO shop_details (id, admin_id, shop_name, city) VALUES (?,?,?,?)`, furniture, f.admin+"f", "Raju Furniture", "Jaipur")
+	f.db.Exec(`INSERT INTO booking_shop_types (shop_id, type_key) VALUES (?, 'SALON')`, furniture)
+	f.db.Exec(`INSERT INTO user_subscriptions (id, user_id, plan_id, is_active, start_date, end_date) VALUES (?,?,?,?,?,?)`,
+		fmt.Sprintf("us%df", time.Now().UnixNano()), f.admin+"f", f.plan, true, time.Now().AddDate(0, 0, -1), time.Now().AddDate(0, 1, 0))
+	f.subscribe(t, true, time.Now().AddDate(0, 0, -1), time.Now().AddDate(0, 1, 0))
+	if err := f.s.SetPlanFeatures(ctx, f.plan, []string{TableBooking, TableReviews, ServicePhotos, WalkInStaff}); err != nil {
+		t.Fatal(err)
+	}
+
+	st, _ := f.s.Effective(ctx, furniture)
+	if st[TableBooking].Enabled || st[TableReviews].Enabled {
+		t.Fatalf("a non-restaurant got table features from the plan: %+v", st)
+	}
+	if !st[TableBooking].NotRestaurant {
+		t.Fatalf("the admin is not told why: %+v", st[TableBooking])
+	}
+	if !st[ServicePhotos].Enabled || !st[WalkInStaff].Enabled {
+		t.Fatalf("non-table plan features must still apply: %+v", st)
+	}
+	// The restaurant on the same plan keeps them.
+	if !f.s.Enabled(ctx, f.shop, TableBooking) {
+		t.Fatal("the restaurant lost table booking")
+	}
+	// The admin can still switch it on for any shop.
+	f.s.SetOverride(ctx, furniture, TableBooking, on(true), "admin1")
+	if !f.s.Enabled(ctx, furniture, TableBooking) {
+		t.Fatal("an admin On must apply to any shop")
+	}
+	// Giving the shop the Restaurant type lets the plan apply.
+	f.s.SetOverride(ctx, furniture, TableBooking, nil, "admin1")
+	f.db.Exec(`INSERT INTO booking_shop_types (shop_id, type_key) VALUES (?, 'RESTAURANT')`, furniture)
+	f.s.forget(furniture)
+	if !f.s.Enabled(ctx, furniture, TableBooking) {
+		t.Fatal("a shop given the Restaurant type should get the plan's table booking")
 	}
 }

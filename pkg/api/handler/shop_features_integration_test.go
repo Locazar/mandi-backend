@@ -30,6 +30,7 @@ func TestShopFeaturesAdminOverHTTP(t *testing.T) {
 		`ALTER TABLE shop_details ADD COLUMN IF NOT EXISTS admin_id varchar(32)`,
 		`CREATE TABLE IF NOT EXISTS subscription_plans (id varchar(32) primary key, name text)`,
 		`CREATE TABLE IF NOT EXISTS user_subscriptions (id varchar(32) primary key, user_id varchar(32), plan_id varchar(32), is_active boolean, start_date timestamptz, end_date timestamptz)`,
+		`CREATE TABLE IF NOT EXISTS booking_shop_types (shop_id varchar(32) NOT NULL, type_key varchar(40) NOT NULL, is_default boolean NOT NULL DEFAULT FALSE, updated_by varchar(64) NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT NOW(), PRIMARY KEY (shop_id, type_key))`,
 	} {
 		db.Exec(q)
 	}
@@ -46,6 +47,7 @@ func TestShopFeaturesAdminOverHTTP(t *testing.T) {
 	shop, plan := fmt.Sprintf("shp%d", n), fmt.Sprintf("pln%d", n)
 	db.Exec(`INSERT INTO shop_details (id, admin_id, shop_name, city) VALUES (?,?,?,?)`, shop, fmt.Sprintf("adm%d", n), "Spice Hub", "Jaipur")
 	db.Exec(`INSERT INTO subscription_plans (id, name) VALUES (?,?)`, plan, "Gold")
+	db.Exec(`INSERT INTO booking_shop_types (shop_id, type_key) VALUES (?, 'RESTAURANT')`, shop) // Spice Hub is a restaurant
 
 	h := NewShopFeaturesHandler()
 	gin.SetMode(gin.TestMode)

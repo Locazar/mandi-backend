@@ -10,6 +10,7 @@ package bookingaccess
 import (
 	"context"
 	"errors"
+	"github.com/rohit221990/mandi-backend/pkg/service/shopfeatures"
 	"log"
 	"strings"
 	"sync"
@@ -227,6 +228,8 @@ func (s *Store) SetShopTypes(ctx context.Context, shopID string, keys []string, 
 			clean = append(clean, k)
 		}
 	}
+	// The Restaurant type decides whether a plan gives the table features.
+	defer shopfeatures.Forget(shopID)
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if len(clean) > 0 {
 			var n int64

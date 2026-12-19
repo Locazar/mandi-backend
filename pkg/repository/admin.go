@@ -295,15 +295,15 @@ func (c *adminDatabase) FindStockBySKU(ctx context.Context, sku string) (stock r
 	return stock, err
 }
 
-func (c *adminDatabase) VerifyShop(ctx context.Context, shopVerification request.ShopVerification, verificationStatus bool) error {
+func (c *adminDatabase) VerifyShop(ctx context.Context, shopVerification request.ShopVerification, verified bool, live bool) error {
 	// The shop_details row already exists from onboarding — verification
 	// updates it by its own id, not by the calling admin's id (the caller
 	// is the platform admin performing verification, not the shop owner).
 	//
-	// shop_status drives customer visibility, so it must follow the admin's
-	// verification decision: the shop goes live ('active') only when both
-	// mandatory checks pass ($1 = photo_shop_verification && address_proof_
-	// verification, computed in the usecase). Otherwise it stays 'under_review'
+	// shop_verification_status ($1) is the admin's Verified badge decision.
+	// shop_status drives customer visibility and follows $8 (live, computed
+	// in the usecase): the shop goes live ('active') when its mandatory checks
+	// pass or the admin marked it verified. Otherwise it stays 'under_review'
 	// (hidden). A 'suspended' shop is a separate moderation state and is never
 	// silently re-activated by a verify save.
 	updateQuery := `UPDATE shop_details SET
@@ -313,13 +313,13 @@ func (c *adminDatabase) VerifyShop(ctx context.Context, shopVerification request
 	identity_doc_verification = $4,
 	address_proof_verification = $5,
 	shop_status = CASE
-		WHEN $1 THEN 'active'
+		WHEN $8 THEN 'active'
 		WHEN shop_status = 'suspended' THEN 'suspended'
 		ELSE 'under_review'
 	END,
 	updated_at = $6
 	WHERE id = $7`
-	result := c.DB.Exec(updateQuery, verificationStatus, shopVerification.Photo_Shop_Verification, shopVerification.Business_Doc_Verification, shopVerification.Identity_Doc_Verification, shopVerification.Address_Proof_Verification, time.Now(), shopVerification.ShopId)
+	result := c.DB.Exec(updateQuery, verified, shopVerification.Photo_Shop_Verification, shopVerification.Business_Doc_Verification, shopVerification.Identity_Doc_Verification, shopVerification.Address_Proof_Verification, time.Now(), shopVerification.ShopId, live)
 	if result.Error != nil {
 		return fmt.Errorf("failed to update shop details for shop %s: %v", shopVerification.ShopId, result.Error)
 	}

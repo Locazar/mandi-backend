@@ -2,6 +2,8 @@
 //
 // A feature is on for a shop when the admin set it for that shop (an override,
 // on or off), otherwise when the shop's active subscription plan includes it.
+// A plan gives the restaurant table features only to restaurants: shops the
+// admin gave the Restaurant appointment type.
 // Plans include no features until the admin attaches some, so introducing this
 // changes nothing by itself.
 package shopfeatures
@@ -65,6 +67,23 @@ type State struct {
 	Source string `json:"source"`
 	// Override is the admin's choice for this shop; nil means "follow the plan".
 	Override *bool `json:"override"`
+	// NotRestaurant is true when the plan includes this restaurant feature but
+	// the shop has no Restaurant type, so the plan does not give it.
+	NotRestaurant bool `json:"not_restaurant,omitempty"`
+}
+
+// RestaurantTypeKey is the appointment type that marks a shop a restaurant.
+const RestaurantTypeKey = "RESTAURANT"
+
+// RestaurantOnly reports whether a plan gives key only to restaurants. These
+// are the table features; an admin's per-shop choice still applies to any
+// shop.
+func RestaurantOnly(key string) bool {
+	switch key {
+	case TableBooking, TableBilling, TableReviews, TableWalkInReserve:
+		return true
+	}
+	return false
 }
 
 var ErrUnknownFeature = errors.New("unknown feature")
@@ -118,6 +137,14 @@ func Enabled(ctx context.Context, shopID, key string) bool {
 		return true
 	}
 	return st.Enabled(ctx, shopID, key)
+}
+
+// Forget drops the installed store's cached answer for a shop, for changes
+// made elsewhere that affect it (its appointment types).
+func Forget(shopID string) {
+	if st := Default(); st != nil {
+		st.forget(shopID)
+	}
 }
 
 // Installed reports whether a store is installed.
@@ -185,6 +212,24 @@ func (s *Store) compute(ctx context.Context, shopID string) (map[string]State, e
 	for _, o := range ov {
 		override[o.FeatureKey] = o.Enabled
 	}
+	// Only a plan-given table feature needs to know whether the shop is a
+	// restaurant, so only then is it looked up.
+	isRestaurant := false
+	needsRestaurant := false
+	for k := range inPlan {
+		if _, set := override[k]; RestaurantOnly(k) && !set {
+			needsRestaurant = true
+		}
+	}
+	if needsRestaurant {
+		var restaurantRows []bool
+		if err := s.db.WithContext(ctx).Raw(
+			`SELECT TRUE FROM booking_shop_types WHERE shop_id = ? AND type_key = ? LIMIT 1`,
+			shopID, RestaurantTypeKey).Scan(&restaurantRows).Error; err != nil {
+			return nil, err
+		}
+		isRestaurant = len(restaurantRows) > 0
+	}
 	out := map[string]State{}
 	for _, f := range Catalog {
 		st := State{Source: "off"}
@@ -196,8 +241,12 @@ func (s *Store) compute(ctx context.Context, shopID string) (map[string]State, e
 				st.Source = "admin"
 			}
 		} else if inPlan[f.Key] {
-			st.Enabled = true
-			st.Source = "plan"
+			if RestaurantOnly(f.Key) && !isRestaurant {
+				st.NotRestaurant = true
+			} else {
+				st.Enabled = true
+				st.Source = "plan"
+			}
 		}
 		out[f.Key] = st
 	}

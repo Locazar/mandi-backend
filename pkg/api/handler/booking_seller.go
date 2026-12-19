@@ -13,11 +13,13 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rohit221990/mandi-backend/pkg/api/handler/response"
 	"github.com/rohit221990/mandi-backend/pkg/domain"
+	"github.com/rohit221990/mandi-backend/pkg/service/accountdeletion"
 	"github.com/rohit221990/mandi-backend/pkg/service/bookingaccess"
 	"github.com/rohit221990/mandi-backend/pkg/service/bookingphotos"
 	"github.com/rohit221990/mandi-backend/pkg/service/cloud"
 	"github.com/rohit221990/mandi-backend/pkg/service/servicerequest"
 	"github.com/rohit221990/mandi-backend/pkg/service/shopfeatures"
+	"github.com/rohit221990/mandi-backend/pkg/service/shoplink"
 	"github.com/rohit221990/mandi-backend/pkg/usecase/interfaces"
 )
 
@@ -40,6 +42,39 @@ type BookingSellerHandler struct {
 	// customer the seller's answer. Set with WithServiceRequests.
 	serviceRequests *servicerequest.Store
 	notifier        interfaces.NotificationUseCase
+	// shopLinks builds the shop's public share link. Set with WithShopLinks.
+	shopLinks *shoplink.Store
+	// accounts deletes the seller's account. Set with WithAccountDeletion.
+	accounts *accountdeletion.Store
+}
+
+// WithShopLinks wires the share-link lookup behind GET /seller/shop/share-link.
+func (h *BookingSellerHandler) WithShopLinks(s *shoplink.Store) *BookingSellerHandler {
+	h.shopLinks = s
+	return h
+}
+
+// ShopShareLink returns the link the seller app puts on the shop share card:
+// the shop's name-based address (no internal id), plus its booking page.
+func (h *BookingSellerHandler) ShopShareLink(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok {
+		return
+	}
+	if h.shopLinks == nil {
+		response.ErrorResponse(c, http.StatusServiceUnavailable, "Share link is not available", nil, nil)
+		return
+	}
+	link, err := h.shopLinks.ForShop(c.Request.Context(), shopID)
+	if err != nil {
+		if errors.Is(err, shoplink.ErrNoShop) {
+			response.ErrorResponse(c, http.StatusNotFound, "No shop found for this seller", err, nil)
+			return
+		}
+		response.ErrorResponse(c, http.StatusInternalServerError, "Could not build the share link", err, nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "share link", link)
 }
 
 func NewBookingSellerHandler(

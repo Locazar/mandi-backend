@@ -383,8 +383,9 @@ func (c *adminUseCase) GetFullSalesReport(ctx context.Context, requestData reque
 // optional — a shop can be verified without them (they still get saved and
 // shown to the admin, they just never block VerificationStatus).
 func (c *adminUseCase) VerifyShop(ctx context.Context, verify request.ShopVerification) error {
-	VerificationStatus := verify.Photo_Shop_Verification && verify.Address_Proof_Verification
-	err := c.adminRepo.VerifyShop(ctx, verify, VerificationStatus)
+	verified, live := verifyDecision(verify)
+	VerificationStatus := live
+	err := c.adminRepo.VerifyShop(ctx, verify, verified, live)
 
 	if err != nil {
 		return fmt.Errorf("failed to update shop verification status \nerror:%v", err.Error())
@@ -417,6 +418,21 @@ func (c *adminUseCase) VerifyShop(ctx context.Context, verify request.ShopVerifi
 		}
 	}
 	return nil
+}
+
+// verifyDecision returns the Verified badge and whether the shop goes live.
+// The shop goes live when both mandatory checks (shop photo, address proof)
+// pass. The badge is the admin's explicit choice when sent; older callers
+// that don't send it get the previous rule (verified = mandatory checks
+// pass). A shop the admin marks verified is always live, so a verified
+// shop is never hidden from customers.
+func verifyDecision(v request.ShopVerification) (verified, live bool) {
+	mandatory := v.Photo_Shop_Verification && v.Address_Proof_Verification
+	verified = mandatory
+	if v.ShopVerificationStatus != nil {
+		verified = *v.ShopVerificationStatus
+	}
+	return verified, mandatory || verified
 }
 
 // verificationTemplateKeyFor picks which VerifyShop template applies to a

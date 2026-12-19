@@ -16,22 +16,24 @@ import (
 	"github.com/rohit221990/mandi-backend/pkg/config"
 	"github.com/rohit221990/mandi-backend/pkg/db"
 	"github.com/rohit221990/mandi-backend/pkg/repository"
+	"github.com/rohit221990/mandi-backend/pkg/service/accountdeletion"
 	"github.com/rohit221990/mandi-backend/pkg/service/ai"
 	"github.com/rohit221990/mandi-backend/pkg/service/alert_engine"
 	"github.com/rohit221990/mandi-backend/pkg/service/bookingaccess"
-	"github.com/rohit221990/mandi-backend/pkg/service/servicerequest"
 	"github.com/rohit221990/mandi-backend/pkg/service/bookingphotos"
-	"github.com/rohit221990/mandi-backend/pkg/service/tablebooking"
-	"github.com/rohit221990/mandi-backend/pkg/service/servicetypes"
-	"github.com/rohit221990/mandi-backend/pkg/service/walkincheckin"
 	"github.com/rohit221990/mandi-backend/pkg/service/cloud"
 	"github.com/rohit221990/mandi-backend/pkg/service/crypto"
 	"github.com/rohit221990/mandi-backend/pkg/service/elasticsearch"
 	"github.com/rohit221990/mandi-backend/pkg/service/graphics"
 	"github.com/rohit221990/mandi-backend/pkg/service/invoice"
 	"github.com/rohit221990/mandi-backend/pkg/service/otp"
+	"github.com/rohit221990/mandi-backend/pkg/service/servicerequest"
+	"github.com/rohit221990/mandi-backend/pkg/service/servicetypes"
+	"github.com/rohit221990/mandi-backend/pkg/service/shoplink"
 	"github.com/rohit221990/mandi-backend/pkg/service/sms"
+	"github.com/rohit221990/mandi-backend/pkg/service/tablebooking"
 	"github.com/rohit221990/mandi-backend/pkg/service/token"
+	"github.com/rohit221990/mandi-backend/pkg/service/walkincheckin"
 	"github.com/rohit221990/mandi-backend/pkg/service/whatsapp"
 	"github.com/rohit221990/mandi-backend/pkg/usecase"
 	"gorm.io/gorm"
@@ -58,7 +60,8 @@ func InitializeApi(cfg config.Config) (*http.ServerHTTP, error) {
 	v := provideSkipOTPValidationVariadic(cfg)
 	authUseCase := usecase.NewAuthUseCase(authRepository, tokenService, userRepository, adminRepository, otpAuth, mobileOTPService, twoFactorSMSService, v...)
 	authHandler := handler.NewAuthHandler(authUseCase, cfg, tokenService)
-	middlewareMiddleware := middleware.NewMiddleware(tokenService)
+	accountDeletionStore := accountdeletion.New(gormDB)
+	middlewareMiddleware := middleware.NewMiddleware(tokenService, middleware.WithAccountGate(accountDeletionStore))
 	bool2 := provideSkipOTPValidation(cfg)
 	onboardingNudgeRepository := repository.NewOnboardingNudgeRepository(gormDB)
 	verificationNotificationRepository := repository.NewVerificationNotificationRepository(gormDB)
@@ -214,7 +217,7 @@ func InitializeApi(cfg config.Config) (*http.ServerHTTP, error) {
 	bookingUseCase := usecase.NewBookingUseCase(bookingRepository, bookingServiceRepository, bookingConfigUseCase, notificationUseCase)
 	serviceRequestStore := servicerequest.New(gormDB)
 	bookingPublicHandler := handler.NewBookingPublicHandler(bookingUseCase, bookingConfigUseCase, bookingAdminUseCase, cfg.AdminAuthKey, notificationUseCase, cloudService, bookingPhotoStore).WithServiceRequests(serviceRequestStore)
-	bookingSellerHandler := handler.NewBookingSellerHandler(bookingAdminUseCase, bookingConfigUseCase, bookingUseCase, cfg.AdminAuthKey, cloudService, bookingAccessStore, bookingPhotoStore).WithServiceRequests(serviceRequestStore, notificationUseCase)
+	bookingSellerHandler := handler.NewBookingSellerHandler(bookingAdminUseCase, bookingConfigUseCase, bookingUseCase, cfg.AdminAuthKey, cloudService, bookingAccessStore, bookingPhotoStore).WithServiceRequests(serviceRequestStore, notificationUseCase).WithShopLinks(shoplink.New(gormDB)).WithAccountDeletion(accountDeletionStore)
 	bookingPlatformAdminHandler := handler.NewBookingPlatformAdminHandler(bookingConfigUseCase, bookingAccessStore, notificationUseCase).WithServiceRequests(serviceRequestStore, bookingAdminUseCase)
 	tableBookingService := tablebooking.New(gormDB)
 	tableBookingHandler := handler.NewTableBookingHandler(tableBookingService, bookingAdminUseCase)
