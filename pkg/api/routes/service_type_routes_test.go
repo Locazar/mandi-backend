@@ -30,6 +30,7 @@ func TestServiceTypeRoutes_NoGinConflict(t *testing.T) {
 	WalkInCheckinRoutes(api, mw, handler.NewWalkInCheckinHandler(nil, nil), handler.NewWalkInStaffHandler(nil, nil, nil))
 	h := handler.NewServiceTypeHandler(nil, nil, nil, nil)
 	ServiceTypeRoutes(api, mw, h)
+	SubCategoryAttributeRoutes(api, mw)
 
 	have := map[string]bool{}
 	for _, r := range engine.Routes() {
@@ -41,6 +42,7 @@ func TestServiceTypeRoutes_NoGinConflict(t *testing.T) {
 		"DELETE /api/seller/service-types/:sub_category_id",
 		"GET /api/seller/service-attributes",
 		"PUT /api/seller/service-attributes/:sub_category_id",
+		"GET /api/seller/sub-categories/:sub_category_id/attributes",
 		"POST /api/seller/booking/services", // the old route is still there
 	} {
 		if !have[w] {

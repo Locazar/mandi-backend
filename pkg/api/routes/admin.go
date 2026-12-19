@@ -6,6 +6,7 @@ import (
 	handlerInterface "github.com/rohit221990/mandi-backend/pkg/api/handler/interfaces"
 	"github.com/rohit221990/mandi-backend/pkg/api/middleware"
 	"github.com/rohit221990/mandi-backend/pkg/domain"
+	"github.com/rohit221990/mandi-backend/pkg/service/subattrs"
 )
 
 func AdminRoutes(api *gin.RouterGroup, authHandler handlerInterface.AuthHandler, middleware middleware.Middleware,
@@ -259,11 +260,13 @@ func AdminRoutes(api *gin.RouterGroup, authHandler handlerInterface.AuthHandler,
 				{
 					subCategory.POST("/", middleware.TrimSpaces(), productHandler.CreateSubCategory)
 					subCategory.PUT("/:sub_category_id", middleware.TrimSpaces(), productHandler.UpdateSubCategory)
-					subCategory.DELETE("/:sub_category_id", productHandler.DeleteSubCategory)
+					subCategory.DELETE("/:sub_category_id", subattrs.InvalidateOnWrite(), productHandler.DeleteSubCategory)
 					subCategory.GET("/", productHandler.GetAllSubCategoriesByCategoryID)
 
 					// Sub type attributes for a specific subcategory
-					subTypeAttr := subCategory.Group("/:sub_category_id/attributes")
+					// Any successful change to attributes or options clears the
+					// seller-side attribute cache (subattrs).
+					subTypeAttr := subCategory.Group("/:sub_category_id/attributes", subattrs.InvalidateOnWrite())
 					{
 						subTypeAttr.POST("/", middleware.TrimSpaces(), productHandler.SaveSubTypeAttribute)
 						subTypeAttr.GET("/", productHandler.GetAllSubTypeAttributes)

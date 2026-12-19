@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/rohit221990/mandi-backend/pkg/api/handler/request"
 	"github.com/rohit221990/mandi-backend/pkg/service/servicetypes"
+	"github.com/rohit221990/mandi-backend/pkg/service/subattrs"
 	"github.com/rohit221990/mandi-backend/pkg/service/shopfeatures"
 	"github.com/rohit221990/mandi-backend/pkg/service/tablebooking"
 	"github.com/rohit221990/mandi-backend/pkg/service/walkincheckin"
@@ -82,6 +83,8 @@ func main() {
 	// Sellable features: the admin's per-shop choices and subscription plans.
 	shopfeatures.SetDefault(shopfeatures.New(dbConn))
 	servicetypes.SetDefault(servicetypes.New(dbConn))
+	// Seller specification fields, cached (cleared by admin attribute edits).
+	subattrs.SetDefault(subattrs.New(dbConn))
 
 	server, err := di.InitializeApi(cfg)
 	if err != nil {
