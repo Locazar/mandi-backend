@@ -38,6 +38,27 @@ type subscriptionPaymentUseCase struct {
 	adminRepo   repoIface.AdminRepository
 	invoiceUC   service.InvoiceUseCase
 	config      config.Config
+
+	// Razorpay calls, as fields so tests can replace them. Nil means the real
+	// Razorpay API with the configured keys.
+	fetchPayment   func(paymentID string) (map[string]interface{}, error)
+	capturePayment func(paymentID string, amountPaise uint, currency string) (map[string]interface{}, error)
+}
+
+func (uc *subscriptionPaymentUseCase) rzpFetch(paymentID string) (map[string]interface{}, error) {
+	if uc.fetchPayment != nil {
+		return uc.fetchPayment(paymentID)
+	}
+	client := razorpay.NewClient(uc.config.RazorPayKey, uc.config.RazorPaySecret)
+	return client.Payment.Fetch(paymentID, nil, nil)
+}
+
+func (uc *subscriptionPaymentUseCase) rzpCapture(paymentID string, amountPaise uint, currency string) (map[string]interface{}, error) {
+	if uc.capturePayment != nil {
+		return uc.capturePayment(paymentID, amountPaise, currency)
+	}
+	client := razorpay.NewClient(uc.config.RazorPayKey, uc.config.RazorPaySecret)
+	return client.Payment.Capture(paymentID, int(amountPaise), map[string]interface{}{"currency": currency}, nil)
 }
 
 func NewSubscriptionPaymentUseCase(
@@ -71,6 +92,10 @@ func (uc *subscriptionPaymentUseCase) CreateSubscriptionOrder(ctx context.Contex
 		return response.SubscriptionOrderResponse{}, fmt.Errorf("find plan: %w", err)
 	}
 	if !plan.IsActive {
+		return response.SubscriptionOrderResponse{}, ErrSubscriptionPlanInactive
+	}
+	// Only plans with a price can be bought; a free plan is never charged.
+	if plan.PriceMonthly.AmountMinor <= 0 {
 		return response.SubscriptionOrderResponse{}, ErrSubscriptionPlanInactive
 	}
 
@@ -507,38 +532,75 @@ func (uc *subscriptionPaymentUseCase) verifySignature(orderID, paymentID, signat
 	return nil
 }
 
-// crossCheckPayment fetches payment from Razorpay API and cross-checks order_id, amount, status.
+// crossCheckPayment fetches the payment from Razorpay and checks it belongs to
+// this order, is for exactly the order's amount in INR, and has been captured,
+// i.e. the money has really been collected. The subscription is activated only
+// after this passes.
+//
+// An "authorized" payment (money held, not yet collected) is captured here for
+// the order's exact amount, then checked again. Activating on "authorized"
+// alone would let a payment that is never captured, and which Razorpay later
+// refunds automatically, still unlock a paid plan.
 func (uc *subscriptionPaymentUseCase) crossCheckPayment(paymentID, expectedOrderID string, expectedAmountPaise uint) error {
-	client := razorpay.NewClient(uc.config.RazorPayKey, uc.config.RazorPaySecret)
-	payment, err := client.Payment.Fetch(paymentID, nil, nil)
+	payment, err := uc.rzpFetch(paymentID)
 	if err != nil {
 		return fmt.Errorf("razorpay payment fetch: %w", err)
 	}
+	if err := checkPaymentMatches(payment, expectedOrderID, expectedAmountPaise); err != nil {
+		return err
+	}
 
-	// Check order_id
+	switch status, _ := payment["status"].(string); status {
+	case "captured":
+		return nil
+	case "authorized":
+		captured, err := uc.rzpCapture(paymentID, expectedAmountPaise, "INR")
+		if err != nil {
+			// The capture may have gone through even though the call failed
+			// (or another request captured it first): ask Razorpay again.
+			log.Printf("[SUBSCRIPTION_CAPTURE] capture call failed payment_id=%s: %v", paymentID, err)
+			captured, err = uc.rzpFetch(paymentID)
+			if err != nil {
+				return fmt.Errorf("razorpay payment fetch after capture: %w", err)
+			}
+		}
+		if err := checkPaymentMatches(captured, expectedOrderID, expectedAmountPaise); err != nil {
+			return err
+		}
+		if s, _ := captured["status"].(string); s != "captured" {
+			return ErrPaymentNotApproved
+		}
+		return nil
+	default:
+		return ErrPaymentNotApproved
+	}
+}
+
+// checkPaymentMatches checks a Razorpay payment is for this order, for exactly
+// this amount, in INR.
+func checkPaymentMatches(payment map[string]interface{}, expectedOrderID string, expectedAmountPaise uint) error {
 	if pOrderID, _ := payment["order_id"].(string); pOrderID != expectedOrderID {
 		return ErrPaymentOrderMismatch
 	}
-
-	// Check amount
-	var pAmount uint
+	var pAmount int64 = -1
 	switch v := payment["amount"].(type) {
 	case float64:
-		pAmount = uint(v)
+		pAmount = int64(v)
 	case json.Number:
-		n, _ := v.Int64()
-		pAmount = uint(n)
+		if n, err := v.Int64(); err == nil {
+			pAmount = n
+		}
+	case int64:
+		pAmount = v
+	case int:
+		pAmount = int64(v)
 	}
-	if pAmount != expectedAmountPaise {
+	if pAmount < 0 || uint(pAmount) != expectedAmountPaise {
 		return ErrPaymentAmountMismatch
 	}
-
-	// Check status
-	status, _ := payment["status"].(string)
-	if status != "captured" && status != "authorized" {
-		return ErrPaymentNotApproved
+	if cur, ok := payment["currency"].(string); ok && cur != "" && cur != "INR" {
+		return ErrPaymentCurrencyMismatch
 	}
-
 	return nil
 }
 
