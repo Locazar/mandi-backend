@@ -165,6 +165,35 @@ func (h *BookingPublicHandler) ListShopRequestTypes(c *gin.Context) {
 	response.SuccessResponse(c, http.StatusOK, "Booking types", out)
 }
 
+// ListBulkServices marks which services, across the given shops, take bulk
+// order requests: ?shop_ids=a,b,c (at most 60). Public and read-only; powers
+// the "Bulk order" buttons on the website's Services feed.
+func (h *BookingPublicHandler) ListBulkServices(c *gin.Context) {
+	if h.serviceRequests == nil {
+		serviceRequestsUnavailable(c)
+		return
+	}
+	seen := map[string]bool{}
+	ids := []string{}
+	for _, part := range strings.Split(c.Query("shop_ids"), ",") {
+		id := strings.TrimSpace(part)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		ids = append(ids, id)
+		if len(ids) >= servicerequest.MaxBulkBatch {
+			break
+		}
+	}
+	out, err := h.serviceRequests.BulkByShops(c.Request.Context(), ids)
+	if err != nil {
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to load bulk order services", err, nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "Bulk order services", out)
+}
+
 type createServiceRequestBody struct {
 	ShopID        string `json:"shop_id" binding:"required"`
 	RequestTypeID string `json:"request_type_id" binding:"required"`

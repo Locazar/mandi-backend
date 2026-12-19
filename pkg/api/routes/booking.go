@@ -49,6 +49,8 @@ func BookingRoutes(
 		// house furniture work"). Sending one needs a signed-in customer (a
 		// guest session is refused inside the handler).
 		bk.GET("/shops/:shop_id/request-types", publicH.ListShopRequestTypes)
+		// Batch: which services across these shops take bulk order requests.
+		bk.GET("/bulk", publicH.ListBulkServices)
 		bk.POST("/service-requests", mw.AuthenticateUser(), publicH.CreateServiceRequest)
 		bk.GET("/service-requests/mine", mw.AuthenticateUser(), publicH.ListMyServiceRequests)
 		bk.POST("/service-requests/:id/cancel", mw.AuthenticateUser(), publicH.CancelMyServiceRequest)

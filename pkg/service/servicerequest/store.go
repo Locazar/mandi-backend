@@ -131,6 +131,43 @@ func (s *Store) Offered(ctx context.Context, shopID string) ([]OfferedService, e
 	return out, nil
 }
 
+// BulkRef marks one service at one shop that takes bulk order requests.
+type BulkRef struct {
+	ShopID        string `json:"shop_id"`
+	SubCategoryID string `json:"sub_category_id"`
+}
+
+// MaxBulkBatch caps how many shops one BulkByShops call looks at.
+const MaxBulkBatch = 60
+
+// BulkByShops lists, across shopIDs, the services a customer can send a bulk
+// order request for right now. Same rules as Offered (bulk switched on and at
+// least one active accepted type), in one query, so a feed can badge them.
+func (s *Store) BulkByShops(ctx context.Context, shopIDs []string) ([]BulkRef, error) {
+	out := []BulkRef{}
+	if len(shopIDs) == 0 {
+		return out, nil
+	}
+	if len(shopIDs) > MaxBulkBatch {
+		shopIDs = shopIDs[:MaxBulkBatch]
+	}
+	err := s.db.WithContext(ctx).Raw(`
+		SELECT b.shop_id, b.sub_category_id
+		FROM booking_bulk_services b
+		JOIN sub_categories sc ON sc.id = b.sub_category_id AND sc.is_active
+		WHERE b.enabled AND b.shop_id IN ?
+		  AND EXISTS (
+		      SELECT 1 FROM booking_shop_request_types a
+		      JOIN booking_request_types t ON t.id = a.request_type_id AND t.active
+		           AND (t.shop_id IS NULL OR t.shop_id = a.shop_id)
+		      WHERE a.shop_id = b.shop_id AND t.sub_category_id = b.sub_category_id)
+		ORDER BY b.shop_id, sc.name`, shopIDs).Scan(&out).Error
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // CreateInput is what the customer sends. Name and phone are already cleaned.
 type CreateInput struct {
 	ShopID        string

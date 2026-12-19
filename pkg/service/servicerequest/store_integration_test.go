@@ -216,3 +216,33 @@ func TestIntegration_ServiceRequests(t *testing.T) {
 		}
 	}
 }
+
+func TestIntegration_BulkByShops(t *testing.T) {
+	s, db := testStore(t)
+	ctx := context.Background()
+	whole := typeID(t, db, "Whole house furniture work")
+	for _, q := range []string{
+		`INSERT INTO shop_details VALUES ('noticks','No Ticks')`,
+		`INSERT INTO booking_shop_request_types (shop_id, request_type_id) VALUES ('on', '` + whole + `'), ('off', '` + whole + `')`,
+		// 'on' switched on with a tick; 'off' switched off; 'noticks' on but nothing ticked.
+		`INSERT INTO booking_bulk_services (shop_id, sub_category_id, enabled) VALUES ('on','carp',true), ('off','carp',false), ('noticks','carp',true)`,
+	} {
+		if err := db.Exec(q).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.BulkByShops(ctx, []string{"on", "off", "noticks", "missing"})
+	if err != nil || len(got) != 1 || got[0].ShopID != "on" || got[0].SubCategoryID != "carp" {
+		t.Fatalf("bulk refs: %+v %v", got, err)
+	}
+	if got, err := s.BulkByShops(ctx, nil); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("empty input must give an empty list: %+v %v", got, err)
+	}
+	// A retired type no longer counts.
+	if err := db.Exec(`UPDATE booking_request_types SET active = false WHERE id = ?`, whole).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.BulkByShops(ctx, []string{"on"}); len(got) != 0 {
+		t.Errorf("inactive type must hide the service: %+v", got)
+	}
+}
