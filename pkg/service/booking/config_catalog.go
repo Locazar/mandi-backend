@@ -77,6 +77,11 @@ var catalogList = []ConfigKeyDef{
 		"Resource unavailable", "Weather / unavoidable circumstances", "Other",
 	}, LevelsAllowed: platformLevels, SellerEditable: false, Description: "Default quick-pick reasons shown to a seller cancelling a booking"},
 
+	// ── Service booking requests ─────────────────────────────────────────
+	// Set in the admin portal (Booking Types page). A request the seller has
+	// not answered by then is marked expired and the customer is told.
+	{Key: "serviceRequest.expiryHours", Type: TypeInt, Default: 48, Min: f(1), Max: f(720), LevelsAllowed: platformLevels, SellerEditable: false, Description: "Hours a booking request waits for the seller before it expires"},
+
 	// ── Slots & durations ────────────────────────────────────────────────
 	{Key: "slot.stepMin", Type: TypeDuration, Default: 15, Min: f(1), Max: f(240), LevelsAllowed: svcLevels, SellerEditable: true, Description: "Slot granularity"},
 	{Key: "slot.bufferMin", Type: TypeDuration, Default: 5, Min: f(0), Max: f(120), LevelsAllowed: svcLevels, SellerEditable: true, Description: "Buffer added after each booking"},

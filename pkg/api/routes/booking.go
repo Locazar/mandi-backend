@@ -45,6 +45,14 @@ func BookingRoutes(
 		// booking confirm/decline notifications reach the website.
 		bk.POST("/push/register", mw.AuthenticateUser(), publicH.RegisterWebPush)
 
+		// Booking requests for a service's booking type ("Carpentry: Whole
+		// house furniture work"). Sending one needs a signed-in customer (a
+		// guest session is refused inside the handler).
+		bk.GET("/shops/:shop_id/request-types", publicH.ListShopRequestTypes)
+		bk.POST("/service-requests", mw.AuthenticateUser(), publicH.CreateServiceRequest)
+		bk.GET("/service-requests/mine", mw.AuthenticateUser(), publicH.ListMyServiceRequests)
+		bk.POST("/service-requests/:id/cancel", mw.AuthenticateUser(), publicH.CancelMyServiceRequest)
+
 		// Public status page by code — no auth (unguessable base62 code).
 		pub := bk.Group("/public/b")
 		{
@@ -78,6 +86,10 @@ func BookingRoutes(
 		seller.GET("/subcategories", sellerH.ListSubCategories)
 		seller.GET("/request-types", sellerH.ListRequestTypes)
 		seller.PUT("/request-types/:sub_category_id", sellerH.PutRequestTypes)
+		// Customers' booking requests: list, accept, decline.
+		seller.GET("/service-requests", sellerH.ListServiceRequests)
+		seller.POST("/service-requests/:id/accept", sellerH.AcceptServiceRequest)
+		seller.POST("/service-requests/:id/decline", sellerH.DeclineServiceRequest)
 		seller.GET("/services", sellerH.ListServices)
 		seller.POST("/services", sellerH.EnableService)
 		seller.GET("/services/:id/photos", sellerH.ListServicePhotos)
@@ -143,5 +155,15 @@ func BookingPlatformAdminRoutes(
 		// Sellers asking to have booking switched on.
 		grp.GET("/access-requests", h.ListAccessRequests)
 		grp.PUT("/access-requests/:id", h.DecideAccessRequest)
+		// Booking types per Services sub-category, and request settings.
+		grp.GET("/request-type-services", h.ListRequestTypeServices)
+		grp.GET("/request-types", h.ListAdminRequestTypes)
+		grp.POST("/request-types", h.CreateAdminRequestType)
+		grp.PUT("/request-types/:id", h.UpdateAdminRequestType)
+		grp.PUT("/request-type-order", h.ReorderAdminRequestTypes)
+		grp.GET("/service-request-settings", h.GetServiceRequestSettings)
+		grp.PUT("/service-request-settings", h.PutServiceRequestSettings)
+		// Read-only: a shop's appointments and booking requests.
+		grp.GET("/shops/:shop_id/bookings", h.ListShopBookingsAdmin)
 	}
 }

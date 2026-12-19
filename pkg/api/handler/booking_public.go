@@ -12,6 +12,7 @@ import (
 	"github.com/rohit221990/mandi-backend/pkg/domain"
 	"github.com/rohit221990/mandi-backend/pkg/service/bookingphotos"
 	"github.com/rohit221990/mandi-backend/pkg/service/cloud"
+	"github.com/rohit221990/mandi-backend/pkg/service/servicerequest"
 	"github.com/rohit221990/mandi-backend/pkg/service/servicetypes"
 	"github.com/rohit221990/mandi-backend/pkg/service/shopfeatures"
 	"github.com/rohit221990/mandi-backend/pkg/usecase"
@@ -36,6 +37,9 @@ type BookingPublicHandler struct {
 	cloudService cloud.CloudService
 	// photos are the pictures sellers uploaded for their services.
 	photos *bookingphotos.Store
+	// serviceRequests are customers' booking requests (set with
+	// WithServiceRequests; nil = not wired, endpoints answer 503).
+	serviceRequests *servicerequest.Store
 }
 
 func NewBookingPublicHandler(

@@ -135,3 +135,97 @@ func TestIntegration_RequestTypes(t *testing.T) {
 		t.Errorf("empty input: %+v %v", l, err)
 	}
 }
+
+func TestIntegration_AdminRequestTypes(t *testing.T) {
+	s := requestTypesDB(t)
+	ctx := context.Background()
+
+	subs, err := s.ServiceSubs(ctx)
+	// Repair first (sort 0), then the categories 000091 added; Clinic has none.
+	if err != nil || len(subs) != 2+27 || subs[0].Name != "Carpentry" || subs[0].ActiveTypes != 7 || subs[0].CategoryName != "Repair" {
+		t.Fatalf("subs: %d %v", len(subs), err)
+	}
+	if last := subs[len(subs)-1]; last.CategoryName != "Clinic & Healthcare" || last.ActiveTypes != 0 {
+		t.Errorf("clinic should have no types: %+v", last)
+	}
+
+	// Add: trimmed, placed before "Other", which stays last.
+	nt, err := s.CreateType(ctx, "sc_carp", "  Bed   making ")
+	if err != nil || nt.Name != "Bed making" {
+		t.Fatalf("create: %+v %v", nt, err)
+	}
+	types, _ := s.AdminTypes(ctx, "sc_carp")
+	if len(types) != 8 || types[6].Name != "Bed making" || !types[7].IsOther {
+		t.Fatalf("order after add: %+v", types)
+	}
+	if _, err := s.CreateType(ctx, "sc_carp", "bed MAKING"); !errors.Is(err, ErrTypeNameTaken) {
+		t.Errorf("duplicate name: %v", err)
+	}
+	if _, err := s.CreateType(ctx, "sc_carp", "   "); !errors.Is(err, ErrTypeNameRequired) {
+		t.Errorf("empty name: %v", err)
+	}
+	if _, err := s.CreateType(ctx, "nope", "X"); !errors.Is(err, ErrSubNotFound) {
+		t.Errorf("unknown sub: %v", err)
+	}
+
+	// A shop accepts it; hiding takes it out of the seller list but keeps the tick.
+	if err := s.SetAcceptedRequestTypes(ctx, "old", "sc_carp", []string{nt.ID}); err != nil {
+		t.Fatal(err)
+	}
+	off := false
+	if err := s.UpdateType(ctx, nt.ID, nil, &off); err != nil {
+		t.Fatal(err)
+	}
+	l, _ := s.RequestTypes(ctx, "old", []string{"sc_carp"})
+	for _, ty := range l[0].Types {
+		if ty.ID == nt.ID {
+			t.Errorf("hidden type still offered to the seller")
+		}
+	}
+	on := true
+	if err := s.UpdateType(ctx, nt.ID, nil, &on); err != nil {
+		t.Fatal(err)
+	}
+	l, _ = s.RequestTypes(ctx, "old", []string{"sc_carp"})
+	found := false
+	for _, ty := range l[0].Types {
+		found = found || (ty.ID == nt.ID && ty.Accepted)
+	}
+	if !found {
+		t.Errorf("showing it again should restore the shop's tick")
+	}
+
+	// Rename; renaming onto another name is refused.
+	name := "Bed & cot making"
+	if err := s.UpdateType(ctx, nt.ID, &name, nil); err != nil {
+		t.Fatal(err)
+	}
+	taken := "Modular kitchen"
+	if err := s.UpdateType(ctx, nt.ID, &taken, nil); !errors.Is(err, ErrTypeNameTaken) {
+		t.Errorf("rename onto existing: %v", err)
+	}
+	if err := s.UpdateType(ctx, "brt_missing", &name, nil); !errors.Is(err, ErrTypeNotFound) {
+		t.Errorf("unknown id: %v", err)
+	}
+
+	// Reorder: the new one first.
+	types, _ = s.AdminTypes(ctx, "sc_carp")
+	ids := []string{nt.ID}
+	for _, ty := range types {
+		if ty.ID != nt.ID {
+			ids = append(ids, ty.ID)
+		}
+	}
+	if err := s.ReorderTypes(ctx, "sc_carp", ids); err != nil {
+		t.Fatal(err)
+	}
+	types, _ = s.AdminTypes(ctx, "sc_carp")
+	if types[0].ID != nt.ID || types[0].ShopsAccepted != 1 {
+		t.Errorf("after reorder: %+v", types[0])
+	}
+	// Another sub's id in the list is refused.
+	plumb, _ := s.AdminTypes(ctx, "sc_plumb")
+	if err := s.ReorderTypes(ctx, "sc_carp", append(ids[:1:1], plumb[0].ID)); !errors.Is(err, ErrTypeNotFound) {
+		t.Errorf("foreign id in reorder: %v", err)
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"github.com/rohit221990/mandi-backend/pkg/service/bookingaccess"
 	"github.com/rohit221990/mandi-backend/pkg/service/bookingphotos"
 	"github.com/rohit221990/mandi-backend/pkg/service/cloud"
+	"github.com/rohit221990/mandi-backend/pkg/service/servicerequest"
 	"github.com/rohit221990/mandi-backend/pkg/service/shopfeatures"
 	"github.com/rohit221990/mandi-backend/pkg/usecase/interfaces"
 )
@@ -35,6 +36,10 @@ type BookingSellerHandler struct {
 	access *bookingaccess.Store
 	// photos holds the pictures the seller uploads for each service.
 	photos *bookingphotos.Store
+	// serviceRequests are customers' booking requests; notifier tells the
+	// customer the seller's answer. Set with WithServiceRequests.
+	serviceRequests *servicerequest.Store
+	notifier        interfaces.NotificationUseCase
 }
 
 func NewBookingSellerHandler(

@@ -13,6 +13,7 @@ import (
 	"github.com/rohit221990/mandi-backend/pkg/api/handler/response"
 	"github.com/rohit221990/mandi-backend/pkg/domain"
 	"github.com/rohit221990/mandi-backend/pkg/service/bookingaccess"
+	"github.com/rohit221990/mandi-backend/pkg/service/servicerequest"
 	"github.com/rohit221990/mandi-backend/pkg/usecase/interfaces"
 )
 
@@ -26,6 +27,10 @@ type BookingPlatformAdminHandler struct {
 	// notifier pushes the seller the admin's decision on their request. Nil in
 	// tests; then nothing is sent.
 	notifier interfaces.NotificationUseCase
+	// serviceRequests and bookings back the admin's read-only view of a
+	// shop's bookings; set with WithServiceRequests (nil = not wired).
+	serviceRequests *servicerequest.Store
+	bookings        interfaces.BookingAdminUseCase
 }
 
 func NewBookingPlatformAdminHandler(config interfaces.BookingConfigUseCase, access *bookingaccess.Store, notifier interfaces.NotificationUseCase) *BookingPlatformAdminHandler {
