@@ -149,6 +149,97 @@ func (h *BookingSellerHandler) ListSubCategories(c *gin.Context) {
 	response.SuccessResponse(c, http.StatusOK, "Sub-categories", subs)
 }
 
+// shopServiceSubIDs returns the shop's sub-categories in the Services
+// department — the same rule the seller app uses for its Services tab.
+func (h *BookingSellerHandler) shopServiceSubIDs(ctx context.Context, shopID string) ([]string, error) {
+	subs, err := h.admin.ListBookableSubCategories(ctx, shopID)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(subs))
+	for _, s := range subs {
+		if strings.EqualFold(strings.TrimSpace(s.DepartmentName), "services") {
+			ids = append(ids, s.SubCategoryID)
+		}
+	}
+	return ids, nil
+}
+
+// ListRequestTypes returns, for each of the shop's services that has booking
+// types, those types and which ones the shop accepts.
+func (h *BookingSellerHandler) ListRequestTypes(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok {
+		return
+	}
+	ctx := c.Request.Context()
+	subIDs, err := h.shopServiceSubIDs(ctx, shopID)
+	if err != nil {
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to load your services", err, nil)
+		return
+	}
+	out, err := h.access.RequestTypes(ctx, shopID, subIDs)
+	if err != nil {
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to load booking types", err, nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "Booking types", out)
+}
+
+type putRequestTypesRequest struct {
+	// Required but may be empty (accept none); nil means the field was missing.
+	TypeIDs *[]string `json:"type_ids"`
+}
+
+// PutRequestTypes replaces the booking types the shop accepts for one service.
+func (h *BookingSellerHandler) PutRequestTypes(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok || !h.requireAccess(c, shopID) {
+		return
+	}
+	var req putRequestTypesRequest
+	if err := c.ShouldBindJSON(&req); err != nil || req.TypeIDs == nil {
+		response.ErrorResponse(c, http.StatusBadRequest, "type_ids is required", err, nil)
+		return
+	}
+	ctx := c.Request.Context()
+	subID := strings.TrimSpace(c.Param("sub_category_id"))
+	subIDs, err := h.shopServiceSubIDs(ctx, shopID)
+	if err != nil {
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to load your services", err, nil)
+		return
+	}
+	mine := false
+	for _, id := range subIDs {
+		if id == subID {
+			mine = true
+			break
+		}
+	}
+	if !mine {
+		response.ErrorResponse(c, http.StatusBadRequest, "This service isn't one of your shop's services", nil, nil)
+		return
+	}
+	if err := h.access.SetAcceptedRequestTypes(ctx, shopID, subID, *req.TypeIDs); err != nil {
+		if errors.Is(err, bookingaccess.ErrUnknownRequestType) {
+			response.ErrorResponse(c, http.StatusBadRequest, "One of the booking types doesn't belong to this service", nil, nil)
+			return
+		}
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to save booking types", err, nil)
+		return
+	}
+	out, err := h.access.RequestTypes(ctx, shopID, []string{subID})
+	if err != nil || len(out) == 0 {
+		// Saved; the client can reload. Don't report the save as failed.
+		if err != nil {
+			log.Printf("booking request types: reload after save for shop %s: %v", shopID, err)
+		}
+		response.SuccessResponse(c, http.StatusOK, "Booking types saved", nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "Booking types saved", out[0])
+}
+
 // ListServices lists all of the shop's bookable services (active + inactive).
 func (h *BookingSellerHandler) ListServices(c *gin.Context) {
 	shopID, ok := h.shopID(c)
