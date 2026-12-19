@@ -12,6 +12,10 @@ import (
 // ask for in a booking request, per sub-category (Carpentry: Whole house
 // furniture work, Modular kitchen, ...). A shop accepts a subset of them
 // (booking_shop_request_types); only accepted types are offered to customers.
+//
+// A seller can also add their own options to any of their services (migration
+// 000093): rows with shop_id set. They belong to that shop only, are accepted
+// when added, and never show up in the admin's lists.
 
 // maxRequestTypesPerSave guards the PUT body; no sub-category has close to this.
 const maxRequestTypesPerSave = 100
@@ -25,6 +29,8 @@ type RequestTypeChoice struct {
 	Name     string `json:"name"`
 	IsOther  bool   `json:"is_other"`
 	Accepted bool   `json:"accepted"`
+	// Own is true for an option the seller added themselves.
+	Own bool `json:"own"`
 }
 
 // SubRequestTypes is the booking types of one sub-category.
@@ -33,9 +39,11 @@ type SubRequestTypes struct {
 	Types         []RequestTypeChoice `json:"types"`
 }
 
-// RequestTypes returns, for each of subIDs that has active booking types, its
-// types (in display order) marked accepted for shopID. Sub-categories without
-// types are left out; the result follows the order of subIDs.
+// RequestTypes returns, for each of subIDs, its active booking types marked
+// accepted for shopID: the admin's types, then the shop's own options, with
+// "Other" last. Every sub-category is included, with an empty list when it has
+// no types yet, so the seller can add their own. The result follows the order
+// of subIDs.
 func (s *Store) RequestTypes(ctx context.Context, shopID string, subIDs []string) ([]SubRequestTypes, error) {
 	out := []SubRequestTypes{}
 	if len(subIDs) == 0 {
@@ -47,38 +55,47 @@ func (s *Store) RequestTypes(ctx context.Context, shopID string, subIDs []string
 		Name          string
 		IsOther       bool
 		Accepted      bool
+		Own           bool
 	}
 	err := s.db.WithContext(ctx).Raw(`
 		SELECT t.sub_category_id, t.id, t.name, t.is_other,
-		       (a.request_type_id IS NOT NULL) AS accepted
+		       (a.request_type_id IS NOT NULL) AS accepted,
+		       (t.shop_id IS NOT NULL) AS own
 		FROM booking_request_types t
 		LEFT JOIN booking_shop_request_types a
 		       ON a.request_type_id = t.id AND a.shop_id = ?
 		WHERE t.active AND t.sub_category_id IN ?
-		ORDER BY t.sub_category_id, t.sort_order, t.name`, shopID, subIDs).Scan(&rows).Error
+		  AND (t.shop_id IS NULL OR t.shop_id = ?)
+		ORDER BY t.sub_category_id, t.is_other, (t.shop_id IS NOT NULL), t.sort_order, t.name`,
+		shopID, subIDs, shopID).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
 	bySub := map[string][]RequestTypeChoice{}
 	for _, r := range rows {
 		bySub[r.SubCategoryID] = append(bySub[r.SubCategoryID], RequestTypeChoice{
-			ID: r.ID, Name: r.Name, IsOther: r.IsOther, Accepted: r.Accepted,
+			ID: r.ID, Name: r.Name, IsOther: r.IsOther, Accepted: r.Accepted, Own: r.Own,
 		})
 	}
 	seen := map[string]bool{}
 	for _, id := range subIDs {
-		if types, ok := bySub[id]; ok && !seen[id] {
-			seen[id] = true
-			out = append(out, SubRequestTypes{SubCategoryID: id, Types: types})
+		if seen[id] {
+			continue
 		}
+		seen[id] = true
+		types := bySub[id]
+		if types == nil {
+			types = []RequestTypeChoice{}
+		}
+		out = append(out, SubRequestTypes{SubCategoryID: id, Types: types})
 	}
 	return out, nil
 }
 
 // SetAcceptedRequestTypes replaces the booking types shopID accepts for one
 // sub-category with typeIDs (empty = accepts none). Every id must be an active
-// type of subID, otherwise nothing changes and ErrUnknownRequestType is
-// returned. The caller checks that subID is one of the shop's services.
+// admin type of subID or one of the shop's own options there, otherwise
+// nothing changes and ErrUnknownRequestType is returned. The caller checks that subID is one of the shop's services.
 func (s *Store) SetAcceptedRequestTypes(ctx context.Context, shopID, subID string, typeIDs []string) error {
 	ids := make([]string, 0, len(typeIDs))
 	seen := map[string]bool{}
@@ -97,7 +114,8 @@ func (s *Store) SetAcceptedRequestTypes(ctx context.Context, shopID, subID strin
 			var n int64
 			if err := tx.Raw(`
 				SELECT COUNT(*) FROM booking_request_types
-				WHERE active AND sub_category_id = ? AND id IN ?`, subID, ids).Scan(&n).Error; err != nil {
+				WHERE active AND sub_category_id = ? AND id IN ?
+				  AND (shop_id IS NULL OR shop_id = ?)`, subID, ids, shopID).Scan(&n).Error; err != nil {
 				return err
 			}
 			if n != int64(len(ids)) {
@@ -154,7 +172,7 @@ func (s *Store) ServiceSubs(ctx context.Context) ([]ServiceSub, error) {
 		FROM sub_categories sc
 		JOIN categories c  ON c.id = sc.category_id
 		JOIN departments d ON d.id = sc.department_id
-		LEFT JOIN booking_request_types t ON t.sub_category_id = sc.id
+		LEFT JOIN booking_request_types t ON t.sub_category_id = sc.id AND t.shop_id IS NULL
 		WHERE LOWER(TRIM(d.name)) = 'services'
 		GROUP BY sc.id, sc.name, c.name, c.sort_order, sc.sort_order
 		ORDER BY c.sort_order, c.name, sc.sort_order, sc.name`).Scan(&out).Error
@@ -179,7 +197,7 @@ func (s *Store) AdminTypes(ctx context.Context, subID string) ([]AdminType, erro
 		SELECT t.id, t.sub_category_id, t.name, t.is_other, t.sort_order, t.active,
 		       (SELECT COUNT(*) FROM booking_shop_request_types a WHERE a.request_type_id = t.id) AS shops_accepted
 		FROM booking_request_types t
-		WHERE t.sub_category_id = ?
+		WHERE t.sub_category_id = ? AND t.shop_id IS NULL
 		ORDER BY t.sort_order, t.name`, subID).Scan(&out).Error
 	return out, err
 }
@@ -196,7 +214,9 @@ func cleanTypeName(name string) (string, error) {
 }
 
 func isUniqueViolation(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "booking_request_types_sub_name")
+	// booking_request_types_sub_name: admin types; ..._shop_sub_name: a shop's own.
+	return err != nil && (strings.Contains(err.Error(), "booking_request_types_sub_name") ||
+		strings.Contains(err.Error(), "booking_request_types_shop_sub_name"))
 }
 
 // CreateType adds a booking type to a Services sub-category. It goes before
@@ -220,13 +240,13 @@ func (s *Store) CreateType(ctx context.Context, subID, name string) (*AdminType,
 		var sort int
 		if err := tx.Raw(`
 			SELECT COALESCE(MAX(sort_order) FILTER (WHERE NOT is_other), 0) + 10
-			FROM booking_request_types WHERE sub_category_id = ?`, subID).Scan(&sort).Error; err != nil {
+			FROM booking_request_types WHERE sub_category_id = ? AND shop_id IS NULL`, subID).Scan(&sort).Error; err != nil {
 			return err
 		}
 		// Keep "Other" after everything.
 		if err := tx.Exec(`
 			UPDATE booking_request_types SET sort_order = ? + 10
-			WHERE sub_category_id = ? AND is_other AND sort_order <= ?`, sort, subID, sort).Error; err != nil {
+			WHERE sub_category_id = ? AND shop_id IS NULL AND is_other AND sort_order <= ?`, sort, subID, sort).Error; err != nil {
 			return err
 		}
 		id := "brt_" + randomHex(12)
@@ -264,7 +284,7 @@ func (s *Store) UpdateType(ctx context.Context, id string, name *string, active 
 	}
 	args = append(args, id)
 	res := s.db.WithContext(ctx).Exec(
-		`UPDATE booking_request_types SET `+strings.Join(sets, ", ")+` WHERE id = ?`, args...)
+		`UPDATE booking_request_types SET `+strings.Join(sets, ", ")+` WHERE id = ? AND shop_id IS NULL`, args...)
 	if res.Error != nil {
 		if isUniqueViolation(res.Error) {
 			return ErrTypeNameTaken
@@ -286,7 +306,7 @@ func (s *Store) ReorderTypes(ctx context.Context, subID string, ids []string) er
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var n int64
 		if err := tx.Raw(`SELECT COUNT(DISTINCT id) FROM booking_request_types
-			WHERE sub_category_id = ? AND id IN ?`, subID, append(ids, "")).Scan(&n).Error; err != nil {
+			WHERE sub_category_id = ? AND shop_id IS NULL AND id IN ?`, subID, append(ids, "")).Scan(&n).Error; err != nil {
 			return err
 		}
 		uniq := map[string]bool{}
@@ -303,5 +323,105 @@ func (s *Store) ReorderTypes(ctx context.Context, subID string, ids []string) er
 			}
 		}
 		return nil
+	})
+}
+
+// ── Seller: their own booking options ──────────────────────────────────────
+
+// maxOwnOptionsPerService caps a shop's own active options on one service.
+const maxOwnOptionsPerService = 30
+
+// Errors for a seller's own booking options.
+var (
+	ErrOwnOptionExists   = errors.New("this option is already in the list")
+	ErrOwnOptionsFull    = errors.New("you can add up to 30 options for one service")
+	ErrOwnOptionNotFound = errors.New("option not found")
+)
+
+// AddOwnOption adds one of the shop's own booking options to a service and
+// accepts it, so customers can pick it straight away. A name that matches an
+// admin type of the service, or another active option of the shop's, is
+// refused with ErrOwnOptionExists. A removed option with the same name is
+// brought back instead of adding a second row. The caller checks that subID
+// is one of the shop's services.
+func (s *Store) AddOwnOption(ctx context.Context, shopID, subID, name string) error {
+	name, err := cleanTypeName(name)
+	if err != nil {
+		return err
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// One add at a time per shop and service, so the cap holds.
+		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtext(?))`,
+			"booking_own_option:"+shopID+":"+subID).Error; err != nil {
+			return err
+		}
+		var clash int64
+		if err := tx.Raw(`
+			SELECT COUNT(*) FROM booking_request_types
+			WHERE sub_category_id = ? AND LOWER(name) = LOWER(?)
+			  AND ((shop_id IS NULL AND active) OR (shop_id = ? AND active))`,
+			subID, name, shopID).Scan(&clash).Error; err != nil {
+			return err
+		}
+		if clash > 0 {
+			return ErrOwnOptionExists
+		}
+		var active int64
+		if err := tx.Raw(`
+			SELECT COUNT(*) FROM booking_request_types
+			WHERE shop_id = ? AND sub_category_id = ? AND active`, shopID, subID).Scan(&active).Error; err != nil {
+			return err
+		}
+		if active >= maxOwnOptionsPerService {
+			return ErrOwnOptionsFull
+		}
+		var sort int
+		if err := tx.Raw(`
+			SELECT COALESCE(MAX(sort_order), 0) + 10 FROM booking_request_types
+			WHERE shop_id = ? AND sub_category_id = ?`, shopID, subID).Scan(&sort).Error; err != nil {
+			return err
+		}
+		// Bring back a removed option of the same name, else add a new one.
+		var id string
+		if err := tx.Raw(`
+			UPDATE booking_request_types SET active = TRUE, name = ?, sort_order = ?
+			WHERE shop_id = ? AND sub_category_id = ? AND LOWER(name) = LOWER(?) AND NOT active
+			RETURNING id`, name, sort, shopID, subID, name).Scan(&id).Error; err != nil {
+			return err
+		}
+		if id == "" {
+			id = "brt_" + randomHex(12)
+			if err := tx.Exec(`
+				INSERT INTO booking_request_types (id, sub_category_id, name, sort_order, shop_id)
+				VALUES (?, ?, ?, ?, ?)`, id, subID, name, sort, shopID).Error; err != nil {
+				if isUniqueViolation(err) {
+					return ErrOwnOptionExists
+				}
+				return err
+			}
+		}
+		return tx.Exec(`
+			INSERT INTO booking_shop_request_types (shop_id, request_type_id)
+			VALUES (?, ?) ON CONFLICT DO NOTHING`, shopID, id).Error
+	})
+}
+
+// RemoveOwnOption removes one of the shop's own options from a service.
+// Customers can no longer pick it; booking requests already sent keep its
+// name. The row is kept (inactive) so those requests still point at it.
+func (s *Store) RemoveOwnOption(ctx context.Context, shopID, subID, id string) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Exec(`
+			UPDATE booking_request_types SET active = FALSE
+			WHERE id = ? AND shop_id = ? AND sub_category_id = ? AND active`, id, shopID, subID)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrOwnOptionNotFound
+		}
+		return tx.Exec(`
+			DELETE FROM booking_shop_request_types WHERE shop_id = ? AND request_type_id = ?`,
+			shopID, id).Error
 	})
 }

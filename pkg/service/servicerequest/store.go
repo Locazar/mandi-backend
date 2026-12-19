@@ -104,6 +104,7 @@ func (s *Store) Offered(ctx context.Context, shopID string) ([]OfferedService, e
 		       t.id, t.name, t.is_other
 		FROM booking_shop_request_types a
 		JOIN booking_request_types t ON t.id = a.request_type_id AND t.active
+				 AND (t.shop_id IS NULL OR t.shop_id = a.shop_id)
 		JOIN sub_categories sc ON sc.id = t.sub_category_id AND sc.is_active
 		LEFT JOIN categories c ON c.id = sc.category_id
 		JOIN booking_shop_access acc ON acc.shop_id = a.shop_id AND acc.allowed
@@ -203,6 +204,7 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (*Request, bool, err
 			SELECT t.sub_category_id, sc.name AS service_name, t.name AS type_name
 			FROM booking_shop_request_types a
 			JOIN booking_request_types t ON t.id = a.request_type_id AND t.active
+				 AND (t.shop_id IS NULL OR t.shop_id = a.shop_id)
 			JOIN sub_categories sc ON sc.id = t.sub_category_id
 			JOIN booking_shop_access acc ON acc.shop_id = a.shop_id AND acc.allowed
 			WHERE a.shop_id = ? AND a.request_type_id = ?`, in.ShopID, in.RequestTypeID).Scan(&t)

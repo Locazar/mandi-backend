@@ -208,21 +208,8 @@ func (h *BookingSellerHandler) PutRequestTypes(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	subID := strings.TrimSpace(c.Param("sub_category_id"))
-	subIDs, err := h.shopServiceSubIDs(ctx, shopID)
-	if err != nil {
-		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to load your services", err, nil)
-		return
-	}
-	mine := false
-	for _, id := range subIDs {
-		if id == subID {
-			mine = true
-			break
-		}
-	}
-	if !mine {
-		response.ErrorResponse(c, http.StatusBadRequest, "This service isn't one of your shop's services", nil, nil)
+	subID, ok := h.ownService(c, shopID)
+	if !ok {
 		return
 	}
 	if err := h.access.SetAcceptedRequestTypes(ctx, shopID, subID, *req.TypeIDs); err != nil {
@@ -243,6 +230,96 @@ func (h *BookingSellerHandler) PutRequestTypes(c *gin.Context) {
 		return
 	}
 	response.SuccessResponse(c, http.StatusOK, "Booking types saved", out[0])
+}
+
+// ownService reads :sub_category_id and checks it is one of the shop's
+// services; otherwise it writes the error response and returns false.
+func (h *BookingSellerHandler) ownService(c *gin.Context, shopID string) (string, bool) {
+	subID := strings.TrimSpace(c.Param("sub_category_id"))
+	subIDs, err := h.shopServiceSubIDs(c.Request.Context(), shopID)
+	if err != nil {
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to load your services", err, nil)
+		return "", false
+	}
+	for _, id := range subIDs {
+		if id == subID {
+			return subID, true
+		}
+	}
+	response.ErrorResponse(c, http.StatusBadRequest, "This service isn't one of your shop's services", nil, nil)
+	return "", false
+}
+
+// respondServiceTypes answers with the service's booking types after a change
+// that has already been saved; a failed reload is logged, not reported.
+func (h *BookingSellerHandler) respondServiceTypes(c *gin.Context, shopID, subID, msg string) {
+	out, err := h.access.RequestTypes(c.Request.Context(), shopID, []string{subID})
+	if err != nil || len(out) == 0 {
+		if err != nil {
+			log.Printf("booking request types: reload after change for shop %s: %v", shopID, err)
+		}
+		response.SuccessResponse(c, http.StatusOK, msg, nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, msg, out[0])
+}
+
+type addOwnOptionRequest struct {
+	Name string `json:"name"`
+}
+
+// AddOwnRequestOption adds one of the seller's own booking options to a
+// service ("Wedding clothes" for a laundry). It is accepted straight away.
+func (h *BookingSellerHandler) AddOwnRequestOption(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok || !h.requireAccess(c, shopID) {
+		return
+	}
+	var req addOwnOptionRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.ErrorResponse(c, http.StatusBadRequest, "Enter a name for the option", err, nil)
+		return
+	}
+	subID, ok := h.ownService(c, shopID)
+	if !ok {
+		return
+	}
+	if err := h.access.AddOwnOption(c.Request.Context(), shopID, subID, req.Name); err != nil {
+		switch {
+		case errors.Is(err, bookingaccess.ErrTypeNameRequired):
+			response.ErrorResponse(c, http.StatusBadRequest, "Enter a name for the option", nil, nil)
+		case errors.Is(err, bookingaccess.ErrOwnOptionExists):
+			response.ErrorResponse(c, http.StatusConflict, "This option is already in the list", nil, nil)
+		case errors.Is(err, bookingaccess.ErrOwnOptionsFull):
+			response.ErrorResponse(c, http.StatusBadRequest, "You can add up to 30 options for one service", nil, nil)
+		default:
+			response.ErrorResponse(c, http.StatusInternalServerError, "Failed to add the option", err, nil)
+		}
+		return
+	}
+	h.respondServiceTypes(c, shopID, subID, "Option added")
+}
+
+// RemoveOwnRequestOption removes one of the seller's own booking options.
+func (h *BookingSellerHandler) RemoveOwnRequestOption(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok || !h.requireAccess(c, shopID) {
+		return
+	}
+	subID, ok := h.ownService(c, shopID)
+	if !ok {
+		return
+	}
+	id := strings.TrimSpace(c.Param("type_id"))
+	if err := h.access.RemoveOwnOption(c.Request.Context(), shopID, subID, id); err != nil {
+		if errors.Is(err, bookingaccess.ErrOwnOptionNotFound) {
+			response.ErrorResponse(c, http.StatusNotFound, "This option was already removed", nil, nil)
+			return
+		}
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to remove the option", err, nil)
+		return
+	}
+	h.respondServiceTypes(c, shopID, subID, "Option removed")
 }
 
 // ListServices lists all of the shop's bookable services (active + inactive).

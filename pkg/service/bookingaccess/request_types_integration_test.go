@@ -10,7 +10,7 @@ import (
 )
 
 // requestTypesDB is testDB plus a tiny Services catalog (Repair: Carpentry,
-// Plumbing) and migration 000091 run on it, twice.
+// Plumbing) and migrations 000091 and 000093 run on it, twice each.
 func requestTypesDB(t *testing.T) *Store {
 	t.Helper()
 	db := testDB(t)
@@ -32,13 +32,15 @@ func requestTypesDB(t *testing.T) *Store {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
-	up, err := os.ReadFile("../../db/migrations/000091_booking_request_types.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 2; i++ {
-		if err := db.Exec(string(up)).Error; err != nil {
-			t.Fatalf("migration run %d: %v", i+1, err)
+	for _, f := range []string{"000091_booking_request_types", "000093_booking_shop_own_request_types"} {
+		up, err := os.ReadFile("../../db/migrations/" + f + ".up.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 2; i++ {
+			if err := db.Exec(string(up)).Error; err != nil {
+				t.Fatalf("%s run %d: %v", f, i+1, err)
+			}
 		}
 	}
 	return New(db)
@@ -52,8 +54,11 @@ func TestIntegration_RequestTypes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 2 || list[0].SubCategoryID != "sc_carp" || list[1].SubCategoryID != "sc_plumb" {
-		t.Fatalf("want Carpentry then Plumbing, got %+v", list)
+	// Every service is listed, even one without types (so the seller can add
+	// their own options there).
+	if len(list) != 3 || list[0].SubCategoryID != "sc_carp" || list[1].SubCategoryID != "sc_plumb" ||
+		list[2].SubCategoryID != "sc_missing" || list[2].Types == nil || len(list[2].Types) != 0 {
+		t.Fatalf("want Carpentry, Plumbing, then an empty entry, got %+v", list)
 	}
 	carp := list[0].Types
 	if len(carp) != 7 || carp[0].Name != "Whole house furniture work" || !carp[6].IsOther {
@@ -227,5 +232,161 @@ func TestIntegration_AdminRequestTypes(t *testing.T) {
 	plumb, _ := s.AdminTypes(ctx, "sc_plumb")
 	if err := s.ReorderTypes(ctx, "sc_carp", append(ids[:1:1], plumb[0].ID)); !errors.Is(err, ErrTypeNotFound) {
 		t.Errorf("foreign id in reorder: %v", err)
+	}
+}
+
+func TestIntegration_OwnRequestOptions(t *testing.T) {
+	s := requestTypesDB(t)
+	ctx := context.Background()
+	db := s.db
+
+	// A service with no admin types: the seller adds their own.
+	if err := db.Exec(`INSERT INTO sub_categories (id, department_id, category_id, name) VALUES ('sc_laundry','dept_s','cat_r','Laundry')`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddOwnOption(ctx, "old", "sc_laundry", "  Wedding   clothes "); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddOwnOption(ctx, "old", "sc_laundry", "Hotel linen"); err != nil {
+		t.Fatal(err)
+	}
+	l, err := s.RequestTypes(ctx, "old", []string{"sc_laundry"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := l[0].Types
+	if len(got) != 2 || got[0].Name != "Wedding clothes" || got[1].Name != "Hotel linen" ||
+		!got[0].Own || !got[0].Accepted || !got[1].Accepted {
+		t.Fatalf("own options wrong: %+v", got)
+	}
+
+	// Same name (any case) is refused; another shop may use it.
+	if err := s.AddOwnOption(ctx, "old", "sc_laundry", "WEDDING CLOTHES"); !errors.Is(err, ErrOwnOptionExists) {
+		t.Fatalf("want ErrOwnOptionExists, got %v", err)
+	}
+	if err := s.AddOwnOption(ctx, "new", "sc_laundry", "Wedding clothes"); err != nil {
+		t.Fatalf("another shop: %v", err)
+	}
+	// A name matching an admin type of the service is refused.
+	if err := s.AddOwnOption(ctx, "old", "sc_carp", "modular kitchen"); !errors.Is(err, ErrOwnOptionExists) {
+		t.Fatalf("want ErrOwnOptionExists for admin name, got %v", err)
+	}
+	if err := s.AddOwnOption(ctx, "old", "sc_laundry", "   "); !errors.Is(err, ErrTypeNameRequired) {
+		t.Fatalf("want ErrTypeNameRequired, got %v", err)
+	}
+
+	// Other shops never see someone else's options.
+	l, _ = s.RequestTypes(ctx, "new", []string{"sc_laundry"})
+	if len(l[0].Types) != 1 {
+		t.Fatalf("shop new should only see its own option: %+v", l[0].Types)
+	}
+	// ...and cannot accept them.
+	if err := s.SetAcceptedRequestTypes(ctx, "new", "sc_laundry", []string{got[0].ID}); !errors.Is(err, ErrUnknownRequestType) {
+		t.Fatalf("accepting another shop's option: want ErrUnknownRequestType, got %v", err)
+	}
+
+	// Own options sit after admin types and before Other.
+	if err := s.AddOwnOption(ctx, "old", "sc_carp", "Temple woodwork"); err != nil {
+		t.Fatal(err)
+	}
+	l, _ = s.RequestTypes(ctx, "old", []string{"sc_carp"})
+	carp := l[0].Types
+	if len(carp) != 8 || carp[6].Name != "Temple woodwork" || !carp[6].Own || !carp[7].IsOther {
+		t.Fatalf("carpentry order wrong: %+v", carp)
+	}
+
+	// Unticking keeps the option; saving ticks works with own options.
+	if err := s.SetAcceptedRequestTypes(ctx, "old", "sc_laundry", []string{got[1].ID}); err != nil {
+		t.Fatal(err)
+	}
+	l, _ = s.RequestTypes(ctx, "old", []string{"sc_laundry"})
+	if l[0].Types[0].Accepted || !l[0].Types[1].Accepted {
+		t.Fatalf("ticks wrong: %+v", l[0].Types)
+	}
+
+	// Remove: gone from the list; removing twice is not found; another shop can't remove it.
+	if err := s.RemoveOwnOption(ctx, "new", "sc_laundry", got[1].ID); !errors.Is(err, ErrOwnOptionNotFound) {
+		t.Fatalf("other shop removing: want ErrOwnOptionNotFound, got %v", err)
+	}
+	if err := s.RemoveOwnOption(ctx, "old", "sc_laundry", got[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RemoveOwnOption(ctx, "old", "sc_laundry", got[1].ID); !errors.Is(err, ErrOwnOptionNotFound) {
+		t.Fatalf("want ErrOwnOptionNotFound, got %v", err)
+	}
+	l, _ = s.RequestTypes(ctx, "old", []string{"sc_laundry"})
+	if len(l[0].Types) != 1 || l[0].Types[0].Name != "Wedding clothes" {
+		t.Fatalf("after remove: %+v", l[0].Types)
+	}
+	// Adding it again brings back the same row, accepted.
+	if err := s.AddOwnOption(ctx, "old", "sc_laundry", "hotel linen"); err != nil {
+		t.Fatal(err)
+	}
+	l, _ = s.RequestTypes(ctx, "old", []string{"sc_laundry"})
+	if len(l[0].Types) != 2 || l[0].Types[1].ID != got[1].ID || l[0].Types[1].Name != "hotel linen" || !l[0].Types[1].Accepted {
+		t.Fatalf("re-add: %+v", l[0].Types)
+	}
+
+	// The admin never sees shops' own options.
+	adm, err := s.AdminTypes(ctx, "sc_laundry")
+	if err != nil || len(adm) != 0 {
+		t.Fatalf("admin should see no laundry types: %+v %v", adm, err)
+	}
+	adm, _ = s.AdminTypes(ctx, "sc_carp")
+	if len(adm) != 7 {
+		t.Fatalf("admin carpentry types: want 7, got %d", len(adm))
+	}
+	subs, _ := s.ServiceSubs(ctx)
+	for _, sub := range subs {
+		if sub.SubCategoryID == "sc_laundry" && sub.ActiveTypes != 0 {
+			t.Fatalf("laundry admin count should be 0: %+v", sub)
+		}
+	}
+	// An admin type may share a name with a shop's own option.
+	if _, err := s.CreateType(ctx, "sc_laundry", "Wedding clothes"); err != nil {
+		t.Fatalf("admin type with a shop option's name: %v", err)
+	}
+	// Admin rename/reorder can't touch a shop's option.
+	n := "Hacked"
+	if err := s.UpdateType(ctx, got[0].ID, &n, nil); !errors.Is(err, ErrTypeNotFound) {
+		t.Fatalf("admin update of own option: want ErrTypeNotFound, got %v", err)
+	}
+	if err := s.ReorderTypes(ctx, "sc_laundry", []string{got[0].ID}); !errors.Is(err, ErrTypeNotFound) {
+		t.Fatalf("admin reorder of own option: want ErrTypeNotFound, got %v", err)
+	}
+
+	// The cap.
+	for i := 0; i < maxOwnOptionsPerService; i++ {
+		err := s.AddOwnOption(ctx, "cap", "sc_laundry", "Option "+string(rune('A'+i%26))+string(rune('a'+i/26)))
+		if err != nil {
+			t.Fatalf("option %d: %v", i, err)
+		}
+	}
+	if err := s.AddOwnOption(ctx, "cap", "sc_laundry", "One too many"); !errors.Is(err, ErrOwnOptionsFull) {
+		t.Fatalf("want ErrOwnOptionsFull, got %v", err)
+	}
+}
+
+func TestIntegration_Migration93Down(t *testing.T) {
+	s := requestTypesDB(t)
+	ctx := context.Background()
+	if err := s.AddOwnOption(ctx, "old", "sc_carp", "Temple woodwork"); err != nil {
+		t.Fatal(err)
+	}
+	down, err := os.ReadFile("../../db/migrations/000093_booking_shop_own_request_types.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.Exec(string(down)).Error; err != nil {
+		t.Fatalf("down: %v", err)
+	}
+	var n int64
+	s.db.Raw(`SELECT COUNT(*) FROM booking_request_types`).Scan(&n)
+	if n == 0 {
+		t.Fatal("admin types should survive the down migration")
+	}
+	s.db.Raw(`SELECT COUNT(*) FROM booking_request_types WHERE name = 'Temple woodwork'`).Scan(&n)
+	if n != 0 {
+		t.Fatal("own options should be removed by the down migration")
 	}
 }

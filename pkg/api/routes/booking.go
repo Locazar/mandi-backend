@@ -86,6 +86,8 @@ func BookingRoutes(
 		seller.GET("/subcategories", sellerH.ListSubCategories)
 		seller.GET("/request-types", sellerH.ListRequestTypes)
 		seller.PUT("/request-types/:sub_category_id", sellerH.PutRequestTypes)
+		seller.POST("/request-types/:sub_category_id/options", sellerH.AddOwnRequestOption)
+		seller.DELETE("/request-types/:sub_category_id/options/:type_id", sellerH.RemoveOwnRequestOption)
 		// Customers' booking requests: list, accept, decline.
 		seller.GET("/service-requests", sellerH.ListServiceRequests)
 		seller.POST("/service-requests/:id/accept", sellerH.AcceptServiceRequest)

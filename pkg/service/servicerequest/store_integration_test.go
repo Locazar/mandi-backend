@@ -46,7 +46,7 @@ func testStore(t *testing.T) (*Store, *gorm.DB) {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
-	for _, f := range []string{"000091_booking_request_types", "000092_booking_service_requests", "000092_booking_service_requests"} {
+	for _, f := range []string{"000091_booking_request_types", "000092_booking_service_requests", "000092_booking_service_requests", "000093_booking_shop_own_request_types"} {
 		up, err := os.ReadFile("../../db/migrations/" + f + ".up.sql")
 		if err != nil {
 			t.Fatal(err)
