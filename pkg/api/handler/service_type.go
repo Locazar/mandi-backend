@@ -305,3 +305,28 @@ func (h *ServiceTypeHandler) SaveMyAttributes(c *gin.Context) {
 	invalidateShopServices(shop)
 	response.SuccessResponse(c, http.StatusOK, "Saved", gin.H{"attributes": values})
 }
+
+// Remove takes one service off the seller's list. It works on every plan (a
+// shop that may no longer add services can still tidy its list) and only for
+// Services-department types. Existing appointments are kept.
+func (h *ServiceTypeHandler) Remove(c *gin.Context) {
+	shop, ok := h.sellerShop(c)
+	if !ok {
+		return
+	}
+	id := strings.TrimSpace(c.Param("sub_category_id"))
+	if id == "" {
+		wicErr(c, http.StatusBadRequest, "BAD_REQUEST", "Please choose a service")
+		return
+	}
+	switch err := h.types.Remove(c.Request.Context(), shop, id); {
+	case err == nil:
+		response.SuccessResponse(c, http.StatusOK, "Service removed", gin.H{"sub_category_id": id})
+	case errors.Is(err, servicetypes.ErrNotFound):
+		wicErr(c, http.StatusNotFound, "NOT_FOUND", "This service is not on your list any more")
+	case errors.Is(err, servicetypes.ErrHasProducts):
+		wicErr(c, http.StatusConflict, "HAS_PRODUCTS", "This service has products listed in your store. Delete them in Inventory first, then remove the service.")
+	default:
+		wicErr(c, http.StatusInternalServerError, "INTERNAL", "Could not remove the service. Please try again.")
+	}
+}

@@ -14,6 +14,7 @@ func ServiceTypeRoutes(api *gin.RouterGroup, mw middleware.Middleware, h *handle
 	{
 		sel.GET("", h.List)
 		sel.POST("/:sub_category_id", h.Add)
+		sel.DELETE("/:sub_category_id", h.Remove)
 	}
 	// The questions and saved answers of the shop's own services (not part of
 	// the paid add-without-product feature).

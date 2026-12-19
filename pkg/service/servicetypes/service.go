@@ -4,9 +4,9 @@
 // A service type is an ordinary sub-category in the department named
 // "Services" — the same department the seller app already treats as the home
 // of bookable services. The admin manages the list in the normal catalog by
-// adding sub-categories under Services. The package only reads that list and
-// links a shop to a type. It never touches products, bookings or the booking
-// engine, so it cannot change how anything that already exists behaves.
+// adding sub-categories under Services. The package reads that list, links a
+// shop to a type and (Remove) unlinks it again. It never touches products or
+// bookings; Remove only switches the shop's booking service for that type off.
 package servicetypes
 
 import (
