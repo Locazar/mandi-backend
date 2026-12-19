@@ -183,6 +183,12 @@ func (c *adminUseCase) issueOtpSession(ctx context.Context, adminID, phone strin
 	if err != nil {
 		return "", utils.PrependMessageToError(err, "failed to generate otp")
 	}
+	// TEMPORARY (store review): the reviewer's number gets the fixed OTP and
+	// no SMS. Remove together with REVIEW_LOGIN_* once the app is approved.
+	reviewLogin := false
+	if code, ok := reviewLoginOTP(c.config, phone); ok {
+		generatedOTP, reviewLogin = code, true
+	}
 	otpHash, err := c.otpService.HashOTP(generatedOTP)
 	if err != nil {
 		return "", utils.PrependMessageToError(err, "failed to hash otp")
@@ -204,7 +210,9 @@ func (c *adminUseCase) issueOtpSession(ctx context.Context, adminID, phone strin
 	}
 
 	// Send the OTP via the 2factor.in SMS API (skipped when SKIP_OTP_VALIDATION=true)
-	if !c.skipOTPValidation {
+	if reviewLogin {
+		applogger.L().Info("OTP session issued for store-review login", zap.String("otp_id", otpID), zap.String("admin_id", adminID))
+	} else if !c.skipOTPValidation {
 		if err = c.smsService.SendOTPSMS(phone, generatedOTP); err != nil {
 			return "", utils.PrependMessageToError(err, "failed to send otp")
 		}
@@ -2161,4 +2169,40 @@ func (c *adminUseCase) GetShopSubscriptions(ctx context.Context, status string, 
 
 func (c *adminUseCase) AdminGrantSubscription(ctx context.Context, shopID, planID string, days int) (domain.UserSubscription, error) {
 	return c.adminRepo.GrantShopSubscription(ctx, shopID, planID, days)
+}
+
+// reviewLoginOTP returns the fixed store-review OTP when phone is the
+// configured review number. TEMPORARY: remove once the seller app is approved.
+// Off unless both settings are present and the OTP is exactly 6 digits.
+func reviewLoginOTP(cfg config.Config, phone string) (string, bool) {
+	want := lastTenDigits(cfg.ReviewLoginPhone)
+	code := strings.TrimSpace(cfg.ReviewLoginOTP)
+	if len(want) != 10 || len(code) != 6 {
+		return "", false
+	}
+	for _, r := range code {
+		if r < '0' || r > '9' {
+			return "", false
+		}
+	}
+	if lastTenDigits(phone) != want {
+		return "", false
+	}
+	return code, true
+}
+
+// lastTenDigits keeps the digits of s and returns the last ten, so
+// "+91 96369 80448" and "9636980448" compare equal.
+func lastTenDigits(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		}
+	}
+	d := b.String()
+	if len(d) < 10 {
+		return ""
+	}
+	return d[len(d)-10:]
 }

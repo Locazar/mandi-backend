@@ -99,6 +99,13 @@ type Config struct {
 	// report codes expiring before the SMS arrives.
 	OTPExpirySeconds int `mapstructure:"OTP_EXPIRY_SECONDS"`
 
+	// TEMPORARY, for Play Store / App Store review only — remove once the
+	// seller app is approved. When both are set, a seller login for
+	// ReviewLoginPhone uses ReviewLoginOTP (exactly 6 digits) instead of a
+	// random SMS code. Off when either is empty.
+	ReviewLoginPhone string `mapstructure:"REVIEW_LOGIN_PHONE"`
+	ReviewLoginOTP   string `mapstructure:"REVIEW_LOGIN_OTP"`
+
 	// SubscriptionGateEnabled toggles customer-facing product-visibility gating:
 	// when true, products of sellers without an active subscription are hidden
 	// from customer discovery. Shops always stay visible (marked is_subscribed).
@@ -247,6 +254,8 @@ var envsNames = []string{
 	"PII_ENCRYPTION_ACTIVE_KEY",
 	"SKIP_OTP_VALIDATION",
 	"OTP_EXPIRY_SECONDS",
+	"REVIEW_LOGIN_PHONE",
+	"REVIEW_LOGIN_OTP",
 	"SUBSCRIPTION_GATE_ENABLED",
 	"SEARCH_RANKING_ENABLED",
 	"IMAGE_MODERATION_ENABLED",
