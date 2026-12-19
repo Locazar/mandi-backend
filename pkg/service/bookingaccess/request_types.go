@@ -425,3 +425,90 @@ func (s *Store) RemoveOwnOption(ctx context.Context, shopID, subID, id string) e
 			shopID, id).Error
 	})
 }
+
+// ── Seller: bulk orders per service (migration 000094) ─────────────────────
+
+// ErrNotAService: the sub-category is not an active one in the Services
+// department, so it can't take bulk orders.
+var ErrNotAService = errors.New("bulk orders are only for services")
+
+// BulkSettings is one service's bulk order setup for a shop.
+type BulkSettings struct {
+	SubCategoryID string              `json:"sub_category_id"`
+	Enabled       bool                `json:"enabled"`
+	Types         []RequestTypeChoice `json:"types"`
+}
+
+// IsService reports whether subID is an active sub-category of the Services
+// department.
+func (s *Store) IsService(ctx context.Context, subID string) (bool, error) {
+	var n int64
+	err := s.db.WithContext(ctx).Raw(`
+		SELECT COUNT(*) FROM sub_categories sc
+		JOIN departments d ON d.id = sc.department_id
+		WHERE sc.id = ? AND sc.is_active AND LOWER(TRIM(d.name)) = 'services'`, subID).Scan(&n).Error
+	return n > 0, err
+}
+
+// Bulk returns whether bulk orders are on for the shop's service, with the
+// service's types (admin types, then the shop's own, "Other" last) marked
+// accepted. A service never set up is off with nothing accepted.
+func (s *Store) Bulk(ctx context.Context, shopID, subID string) (*BulkSettings, error) {
+	ok, err := s.IsService(ctx, subID)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, ErrNotAService
+	}
+	var enabled []bool
+	if err := s.db.WithContext(ctx).Raw(`
+		SELECT enabled FROM booking_bulk_services WHERE shop_id = ? AND sub_category_id = ?`,
+		shopID, subID).Scan(&enabled).Error; err != nil {
+		return nil, err
+	}
+	types, err := s.RequestTypes(ctx, shopID, []string{subID})
+	if err != nil {
+		return nil, err
+	}
+	out := &BulkSettings{SubCategoryID: subID, Types: []RequestTypeChoice{}}
+	if len(enabled) > 0 {
+		out.Enabled = enabled[0]
+	}
+	if len(types) > 0 {
+		out.Types = types[0].Types
+	}
+	return out, nil
+}
+
+// SetBulk switches bulk orders on or off for the shop's service and replaces
+// the types it accepts there, together. Switching off keeps the ticks, so
+// switching on again restores them; pass the current ticks to keep them.
+func (s *Store) SetBulk(ctx context.Context, shopID, subID string, enabled bool, typeIDs []string) error {
+	ok, err := s.IsService(ctx, subID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrNotAService
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := New(tx).SetAcceptedRequestTypes(ctx, shopID, subID, typeIDs); err != nil {
+			return err
+		}
+		return tx.Exec(`
+			INSERT INTO booking_bulk_services (shop_id, sub_category_id, enabled, updated_at)
+			VALUES (?, ?, ?, NOW())
+			ON CONFLICT (shop_id, sub_category_id)
+			DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = NOW()`,
+			shopID, subID, enabled).Error
+	})
+}
+
+// BulkEnabledAny reports whether the shop has bulk orders on for any service.
+func (s *Store) BulkEnabledAny(ctx context.Context, shopID string) (bool, error) {
+	var n int64
+	err := s.db.WithContext(ctx).Raw(`
+		SELECT COUNT(*) FROM booking_bulk_services WHERE shop_id = ? AND enabled`, shopID).Scan(&n).Error
+	return n > 0, err
+}

@@ -15,7 +15,7 @@ func requestTypesDB(t *testing.T) *Store {
 	t.Helper()
 	db := testDB(t)
 	for _, q := range []string{
-		`DROP TABLE IF EXISTS booking_shop_request_types, booking_request_types, sub_categories, categories, departments CASCADE`,
+		`DROP TABLE IF EXISTS booking_bulk_services, booking_shop_request_types, booking_request_types, sub_categories, categories, departments CASCADE`,
 		`CREATE TABLE departments (id varchar(32) primary key, name varchar(50) not null)`,
 		`CREATE TABLE categories (id varchar(32) primary key, department_id varchar(32) not null references departments(id),
 			name varchar(50) not null, sort_order int not null default 0, is_active boolean not null default true)`,
@@ -32,7 +32,7 @@ func requestTypesDB(t *testing.T) *Store {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
-	for _, f := range []string{"000091_booking_request_types", "000093_booking_shop_own_request_types"} {
+	for _, f := range []string{"000091_booking_request_types", "000093_booking_shop_own_request_types", "000094_booking_bulk_services"} {
 		up, err := os.ReadFile("../../db/migrations/" + f + ".up.sql")
 		if err != nil {
 			t.Fatal(err)
@@ -388,5 +388,101 @@ func TestIntegration_Migration93Down(t *testing.T) {
 	s.db.Raw(`SELECT COUNT(*) FROM booking_request_types WHERE name = 'Temple woodwork'`).Scan(&n)
 	if n != 0 {
 		t.Fatal("own options should be removed by the down migration")
+	}
+}
+
+func TestIntegration_BulkServices(t *testing.T) {
+	s := requestTypesDB(t)
+	ctx := context.Background()
+	db := s.db
+	if err := db.Exec(`INSERT INTO departments VALUES ('dept_p','Grocery')`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO categories (id, department_id, name) VALUES ('cat_g','dept_p','Staples')`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO sub_categories (id, department_id, category_id, name) VALUES
+		('sc_rice','dept_p','cat_g','Rice'), ('sc_old','dept_s','cat_r','Retired')`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`UPDATE sub_categories SET is_active = FALSE WHERE id = 'sc_old'`).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Only active Services sub-categories take bulk orders.
+	for _, sub := range []string{"sc_rice", "sc_old", "sc_nope"} {
+		if _, err := s.Bulk(ctx, "old", sub); !errors.Is(err, ErrNotAService) {
+			t.Errorf("Bulk(%s): want ErrNotAService, got %v", sub, err)
+		}
+		if err := s.SetBulk(ctx, "old", sub, true, nil); !errors.Is(err, ErrNotAService) {
+			t.Errorf("SetBulk(%s): want ErrNotAService, got %v", sub, err)
+		}
+	}
+
+	// Never set up: off, nothing accepted, the service's types listed.
+	b, err := s.Bulk(ctx, "old", "sc_carp")
+	if err != nil || b.Enabled || len(b.Types) != 7 || b.Types[0].Accepted {
+		t.Fatalf("fresh: %+v %v", b, err)
+	}
+	if on, _ := s.BulkEnabledAny(ctx, "old"); on {
+		t.Fatal("nothing should be on yet")
+	}
+
+	// On with two types.
+	if err := s.SetBulk(ctx, "old", "sc_carp", true, []string{b.Types[0].ID, b.Types[1].ID}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = s.Bulk(ctx, "old", "sc_carp")
+	if !b.Enabled || !b.Types[0].Accepted || !b.Types[1].Accepted || b.Types[2].Accepted {
+		t.Fatalf("after on: %+v", b)
+	}
+	if on, _ := s.BulkEnabledAny(ctx, "old"); !on {
+		t.Fatal("should be on")
+	}
+	if on, _ := s.BulkEnabledAny(ctx, "new"); on {
+		t.Fatal("another shop is not affected")
+	}
+
+	// A bad type id changes nothing, switch included.
+	if err := s.SetBulk(ctx, "old", "sc_carp", false, []string{"brt_made_up"}); !errors.Is(err, ErrUnknownRequestType) {
+		t.Fatalf("want ErrUnknownRequestType, got %v", err)
+	}
+	b, _ = s.Bulk(ctx, "old", "sc_carp")
+	if !b.Enabled || !b.Types[0].Accepted {
+		t.Fatalf("a failed save must change nothing: %+v", b)
+	}
+
+	// Off, keeping the ticks.
+	if err := s.SetBulk(ctx, "old", "sc_carp", false, []string{b.Types[0].ID, b.Types[1].ID}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = s.Bulk(ctx, "old", "sc_carp")
+	if b.Enabled || !b.Types[0].Accepted || !b.Types[1].Accepted {
+		t.Fatalf("after off: %+v", b)
+	}
+	if on, _ := s.BulkEnabledAny(ctx, "old"); on {
+		t.Fatal("should be off")
+	}
+
+	// A service with no admin types: own types work through the same switch.
+	if err := s.AddOwnOption(ctx, "old", "sc_plumb", "Hotel pipeline work"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = s.Bulk(ctx, "old", "sc_plumb")
+	var own string
+	for _, ty := range b.Types {
+		if ty.Own {
+			own = ty.ID
+		}
+	}
+	if own == "" {
+		t.Fatalf("own type missing: %+v", b)
+	}
+	if err := s.SetBulk(ctx, "old", "sc_plumb", true, []string{own}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = s.Bulk(ctx, "old", "sc_plumb")
+	if !b.Enabled {
+		t.Fatalf("plumbing should be on: %+v", b)
 	}
 }

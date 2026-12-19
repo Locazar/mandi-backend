@@ -264,15 +264,112 @@ func (h *BookingSellerHandler) respondServiceTypes(c *gin.Context, shopID, subID
 	response.SuccessResponse(c, http.StatusOK, msg, out[0])
 }
 
+// serviceParam reads :sub_category_id and checks it is a service (an active
+// Services sub-category); otherwise it writes the error and returns false.
+// Unlike ownService it does not need the shop to list the service yet: the
+// seller sets bulk orders up in the service's form, before saving it.
+func (h *BookingSellerHandler) serviceParam(c *gin.Context) (string, bool) {
+	subID := strings.TrimSpace(c.Param("sub_category_id"))
+	ok, err := h.access.IsService(c.Request.Context(), subID)
+	if err != nil {
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to load the service", err, nil)
+		return "", false
+	}
+	if !ok {
+		response.ErrorResponse(c, http.StatusBadRequest, "Bulk orders are only for services", nil, nil)
+		return "", false
+	}
+	return subID, true
+}
+
+// BulkStatus tells the seller app whether the shop has bulk orders on for any
+// service, so it can show the booking icon.
+func (h *BookingSellerHandler) BulkStatus(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok {
+		return
+	}
+	on, err := h.access.BulkEnabledAny(c.Request.Context(), shopID)
+	if err != nil {
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to load bulk orders", err, nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "Bulk orders", gin.H{"enabled": on})
+}
+
+// GetBulk returns one service's bulk order setup.
+func (h *BookingSellerHandler) GetBulk(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok {
+		return
+	}
+	subID, ok := h.serviceParam(c)
+	if !ok {
+		return
+	}
+	out, err := h.access.Bulk(c.Request.Context(), shopID, subID)
+	if err != nil {
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to load bulk orders", err, nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "Bulk orders", out)
+}
+
+type putBulkRequest struct {
+	Enabled *bool `json:"enabled"`
+	// Required but may be empty; nil means the field was missing.
+	TypeIDs *[]string `json:"type_ids"`
+}
+
+// PutBulk switches bulk orders on or off for a service and saves the types
+// the seller takes.
+func (h *BookingSellerHandler) PutBulk(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok {
+		return
+	}
+	var req putBulkRequest
+	if err := c.ShouldBindJSON(&req); err != nil || req.Enabled == nil || req.TypeIDs == nil {
+		response.ErrorResponse(c, http.StatusBadRequest, "enabled and type_ids are required", err, nil)
+		return
+	}
+	subID, ok := h.serviceParam(c)
+	if !ok {
+		return
+	}
+	ctx := c.Request.Context()
+	if *req.Enabled && len(*req.TypeIDs) == 0 {
+		response.ErrorResponse(c, http.StatusBadRequest, "Choose at least one bulk order type", nil, nil)
+		return
+	}
+	if err := h.access.SetBulk(ctx, shopID, subID, *req.Enabled, *req.TypeIDs); err != nil {
+		if errors.Is(err, bookingaccess.ErrUnknownRequestType) {
+			response.ErrorResponse(c, http.StatusBadRequest, "One of the bulk order types doesn't belong to this service", nil, nil)
+			return
+		}
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to save bulk orders", err, nil)
+		return
+	}
+	out, err := h.access.Bulk(ctx, shopID, subID)
+	if err != nil {
+		// Saved; don't report the save as failed.
+		log.Printf("bulk orders: reload after save for shop %s: %v", shopID, err)
+		response.SuccessResponse(c, http.StatusOK, "Bulk orders saved", nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "Bulk orders saved", out)
+}
+
 type addOwnOptionRequest struct {
 	Name string `json:"name"`
 }
 
-// AddOwnRequestOption adds one of the seller's own booking options to a
+// AddOwnRequestOption adds one of the seller's own bulk order types to a
 // service ("Wedding clothes" for a laundry). It is accepted straight away.
+// Bulk orders need no admin approval, so neither does this.
 func (h *BookingSellerHandler) AddOwnRequestOption(c *gin.Context) {
 	shopID, ok := h.shopID(c)
-	if !ok || !h.requireAccess(c, shopID) {
+	if !ok {
 		return
 	}
 	var req addOwnOptionRequest
@@ -280,7 +377,7 @@ func (h *BookingSellerHandler) AddOwnRequestOption(c *gin.Context) {
 		response.ErrorResponse(c, http.StatusBadRequest, "Enter a name for the option", err, nil)
 		return
 	}
-	subID, ok := h.ownService(c, shopID)
+	subID, ok := h.serviceParam(c)
 	if !ok {
 		return
 	}
@@ -300,13 +397,13 @@ func (h *BookingSellerHandler) AddOwnRequestOption(c *gin.Context) {
 	h.respondServiceTypes(c, shopID, subID, "Option added")
 }
 
-// RemoveOwnRequestOption removes one of the seller's own booking options.
+// RemoveOwnRequestOption removes one of the seller's own bulk order types.
 func (h *BookingSellerHandler) RemoveOwnRequestOption(c *gin.Context) {
 	shopID, ok := h.shopID(c)
-	if !ok || !h.requireAccess(c, shopID) {
+	if !ok {
 		return
 	}
-	subID, ok := h.ownService(c, shopID)
+	subID, ok := h.serviceParam(c)
 	if !ok {
 		return
 	}

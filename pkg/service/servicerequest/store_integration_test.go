@@ -13,8 +13,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// testStore builds a tiny world: two shops (one with booking on), Repair ›
-// Carpentry with its 000091 booking types, and runs 000092 twice.
+// testStore builds a tiny world: two shops, Repair › Carpentry with its 000091
+// booking types, and runs 000092 twice, then 000093 and 000094. Admin booking
+// access is the opposite of the bulk switch, to show it plays no part.
 func testStore(t *testing.T) (*Store, *gorm.DB) {
 	t.Helper()
 	dsn := os.Getenv("DATABASE_URL")
@@ -26,12 +27,12 @@ func testStore(t *testing.T) (*Store, *gorm.DB) {
 		t.Fatal(err)
 	}
 	for _, q := range []string{
-		`DROP TABLE IF EXISTS booking_service_requests, booking_shop_request_types, booking_request_types,
+		`DROP TABLE IF EXISTS booking_bulk_services, booking_service_requests, booking_shop_request_types, booking_request_types,
 			booking_shop_access, sub_categories, categories, departments, shop_details CASCADE`,
 		`CREATE TABLE shop_details (id varchar(32) primary key, shop_name text)`,
 		`INSERT INTO shop_details VALUES ('on','Raju Furniture'),('off','Closed Shop')`,
 		`CREATE TABLE booking_shop_access (shop_id varchar(32) primary key, allowed boolean not null)`,
-		`INSERT INTO booking_shop_access VALUES ('on', true), ('off', false)`,
+		`INSERT INTO booking_shop_access VALUES ('on', false), ('off', true)`,
 		`CREATE TABLE departments (id varchar(32) primary key, name varchar(50) not null)`,
 		`CREATE TABLE categories (id varchar(32) primary key, department_id varchar(32) not null, name varchar(50) not null,
 			sort_order int not null default 0, is_active boolean not null default true)`,
@@ -46,7 +47,7 @@ func testStore(t *testing.T) (*Store, *gorm.DB) {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
-	for _, f := range []string{"000091_booking_request_types", "000092_booking_service_requests", "000092_booking_service_requests", "000093_booking_shop_own_request_types"} {
+	for _, f := range []string{"000091_booking_request_types", "000092_booking_service_requests", "000092_booking_service_requests", "000093_booking_shop_own_request_types", "000094_booking_bulk_services", "000094_booking_bulk_services"} {
 		up, err := os.ReadFile("../../db/migrations/" + f + ".up.sql")
 		if err != nil {
 			t.Fatal(err)
@@ -74,20 +75,22 @@ func TestIntegration_ServiceRequests(t *testing.T) {
 	kitchen := typeID(t, db, "Modular kitchen")
 	for _, q := range []string{
 		`INSERT INTO booking_shop_request_types (shop_id, request_type_id) VALUES ('on', '` + whole + `'), ('off', '` + whole + `')`,
+		// Bulk orders on for 'on'; switched off for 'off' (ticks kept).
+		`INSERT INTO booking_bulk_services (shop_id, sub_category_id, enabled) VALUES ('on', 'carp', true), ('off', 'carp', false)`,
 	} {
 		if err := db.Exec(q).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	// Offered: only the ticked type, only for the shop with booking on.
+	// Offered: only the ticked type, only where bulk orders are switched on.
 	off, err := s.Offered(ctx, "on")
 	if err != nil || len(off) != 1 || off[0].ServiceName != "Carpentry" || off[0].CategoryName != "Repair" ||
 		len(off[0].Types) != 1 || off[0].Types[0].ID != whole {
 		t.Fatalf("offered: %+v %v", off, err)
 	}
 	if o, _ := s.Offered(ctx, "off"); len(o) != 0 {
-		t.Errorf("shop with booking off must offer nothing: %+v", o)
+		t.Errorf("shop with bulk orders off must offer nothing: %+v", o)
 	}
 
 	today := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
@@ -104,7 +107,7 @@ func TestIntegration_ServiceRequests(t *testing.T) {
 		want error
 	}{
 		{"type not ticked", func(i *CreateInput) { i.RequestTypeID = kitchen }, ErrTypeNotOffered},
-		{"shop booking off", func(i *CreateInput) { i.ShopID = "off" }, ErrTypeNotOffered},
+		{"shop bulk orders off", func(i *CreateInput) { i.ShopID = "off" }, ErrTypeNotOffered},
 		{"past date", func(i *CreateInput) { i.PreferredDate = today.AddDate(0, 0, -1) }, ErrInvalidDate},
 		{"too far", func(i *CreateInput) { i.PreferredDate = today.AddDate(2, 0, 0) }, ErrInvalidDate},
 		{"bad window", func(i *CreateInput) { i.TimeWindow = "midnight" }, ErrInvalidWindow},

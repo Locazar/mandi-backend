@@ -45,7 +45,7 @@ func (h *BookingPlatformAdminHandler) WithServiceRequests(s *servicerequest.Stor
 }
 
 func serviceRequestsUnavailable(c *gin.Context) {
-	response.ErrorResponse(c, http.StatusServiceUnavailable, "Booking requests aren't available right now", nil, nil)
+	response.ErrorResponse(c, http.StatusServiceUnavailable, "Bulk orders aren't available right now", nil, nil)
 }
 
 func serviceRequestErrStatus(err error) int {
@@ -80,7 +80,7 @@ func writeServiceRequestErr(c *gin.Context, fallback string, err error) {
 func realCustomer(c *gin.Context) (string, bool) {
 	id := c.GetString("userId")
 	if id == "" || strings.HasPrefix(id, string(domain.PrefixGuest)+"_") {
-		response.ErrorResponse(c, http.StatusUnauthorized, "Please sign in to send a booking request", nil, nil)
+		response.ErrorResponse(c, http.StatusUnauthorized, "Please sign in to send a bulk order request", nil, nil)
 		return "", false
 	}
 	return id, true
@@ -143,7 +143,7 @@ func expireDue(ctx context.Context, s *servicerequest.Store, n interfaces.Notifi
 		if shop == "" {
 			shop = "The shop"
 		}
-		pushCustomer(n, r, "Booking request expired",
+		pushCustomer(n, r, "Bulk order request expired",
 			fmt.Sprintf("%s didn't reply to your request for %s in time. You can send it to another shop.", shop, requestWhat(r)))
 	}
 }
@@ -194,7 +194,7 @@ func (h *BookingPublicHandler) CreateServiceRequest(c *gin.Context) {
 	}
 	var req createServiceRequestBody
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.ErrorResponse(c, http.StatusBadRequest, "Please fill in the booking request", err, nil)
+		response.ErrorResponse(c, http.StatusBadRequest, "Please fill in the bulk order request", err, nil)
 		return
 	}
 	if !req.Consent {
@@ -253,11 +253,11 @@ func (h *BookingPublicHandler) CreateServiceRequest(c *gin.Context) {
 	if !created {
 		status = http.StatusOK
 	}
-	response.SuccessResponse(c, status, "Booking request sent", r)
+	response.SuccessResponse(c, status, "Bulk order request sent", r)
 }
 
-// notifySellerOfRequest pushes "New booking request" to the seller; tapping it
-// opens Appointments on the service requests list.
+// notifySellerOfRequest pushes "New bulk order request" to the seller; tapping
+// it opens the bulk order requests list.
 func (h *BookingPublicHandler) notifySellerOfRequest(r *servicerequest.Request) {
 	if h.notifier == nil || r == nil {
 		return
@@ -268,13 +268,12 @@ func (h *BookingPublicHandler) notifySellerOfRequest(r *servicerequest.Request) 
 		if _, err := h.notifier.SendPushNotification(context.Background(), request.SendPushRequest{
 			OwnerID:   shopID,
 			OwnerType: "seller",
-			Title:     "New booking request",
+			Title:     "New bulk order request",
 			Body:      body,
 			EventType: "service_request_new",
 			Data: map[string]string{
 				"event_type":         "service_request_new",
-				"route":              "/appointments",
-				"tab":                "service_requests",
+				"route":              "/bulk-orders",
 				"service_request_id": id,
 			},
 		}); err != nil {
@@ -389,14 +388,14 @@ func (h *BookingSellerHandler) decideServiceRequest(c *gin.Context, accept bool)
 		shop = "The shop"
 	}
 	if accept {
-		pushCustomer(h.notifier, r, "Booking request accepted",
+		pushCustomer(h.notifier, r, "Bulk order request accepted",
 			fmt.Sprintf("%s accepted your request for %s. They'll call you on %s.", shop, requestWhat(r), r.CustomerPhone))
 	} else {
 		body := fmt.Sprintf("%s can't take your request for %s.", shop, requestWhat(r))
 		if n := strings.TrimSpace(r.SellerNote); n != "" {
 			body += " " + n
 		}
-		pushCustomer(h.notifier, r, "Booking request declined", body)
+		pushCustomer(h.notifier, r, "Bulk order request declined", body)
 	}
 	response.SuccessResponse(c, http.StatusOK, "Answer saved", r)
 }

@@ -88,8 +88,9 @@ type OfferedType struct {
 	IsOther bool   `json:"is_other"`
 }
 
-// Offered lists what a customer can request from shopID: the active types the
-// shop accepts, grouped by service, only while the shop has booking switched on.
+// Offered lists what a customer can send a bulk order request for at shopID:
+// the active types the shop accepts, grouped by service, for the services the
+// seller switched bulk orders on for (migration 000094).
 func (s *Store) Offered(ctx context.Context, shopID string) ([]OfferedService, error) {
 	var rows []struct {
 		SubCategoryID string
@@ -107,7 +108,8 @@ func (s *Store) Offered(ctx context.Context, shopID string) ([]OfferedService, e
 				 AND (t.shop_id IS NULL OR t.shop_id = a.shop_id)
 		JOIN sub_categories sc ON sc.id = t.sub_category_id AND sc.is_active
 		LEFT JOIN categories c ON c.id = sc.category_id
-		JOIN booking_shop_access acc ON acc.shop_id = a.shop_id AND acc.allowed
+		JOIN booking_bulk_services b ON b.shop_id = a.shop_id
+		     AND b.sub_category_id = t.sub_category_id AND b.enabled
 		WHERE a.shop_id = ?
 		ORDER BY sc.name, t.sort_order, t.name`, shopID).Scan(&rows).Error
 	if err != nil {
@@ -194,7 +196,8 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (*Request, bool, err
 	var out *Request
 	created := false
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// The type must be one the shop accepts right now.
+		// The type must be one the shop accepts right now, on a service with
+		// bulk orders switched on.
 		var t struct {
 			SubCategoryID string
 			ServiceName   string
@@ -206,7 +209,8 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (*Request, bool, err
 			JOIN booking_request_types t ON t.id = a.request_type_id AND t.active
 				 AND (t.shop_id IS NULL OR t.shop_id = a.shop_id)
 			JOIN sub_categories sc ON sc.id = t.sub_category_id
-			JOIN booking_shop_access acc ON acc.shop_id = a.shop_id AND acc.allowed
+			JOIN booking_bulk_services b ON b.shop_id = a.shop_id
+		     AND b.sub_category_id = t.sub_category_id AND b.enabled
 			WHERE a.shop_id = ? AND a.request_type_id = ?`, in.ShopID, in.RequestTypeID).Scan(&t)
 		if res.Error != nil {
 			return res.Error
