@@ -21,6 +21,9 @@ var sentinelStatus = map[error]int{
 	// otp
 	usecase.ErrOtpExpired: http.StatusUnauthorized,
 	usecase.ErrInvalidOtp: http.StatusBadRequest,
+	// Same status as a wrong code, so apps treat it the same way; only the
+	// message differs.
+	usecase.ErrOtpTooManyAttempts: http.StatusBadRequest,
 	// refresh token
 	usecase.ErrInvalidRefreshToken:    http.StatusUnauthorized,
 	usecase.ErrRefreshSessionNotExist: http.StatusUnauthorized,

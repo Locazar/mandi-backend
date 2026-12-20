@@ -1335,6 +1335,43 @@ func (c *adminDatabase) GetShopConflicts(ctx context.Context, radiusMeters float
 	return conflicts, err
 }
 
+// resourceOwnerQueries returns, for each kind of shop-scoped record, up to two
+// admin ids allowed to manage it. A product item counts as the caller's when
+// either the account that created it or the owner of its shop matches, so
+// older items with only one of the two filled in stay editable.
+var resourceOwnerQueries = map[domain.OwnedResource]string{
+	domain.OwnedShop: `SELECT COALESCE(sd.admin_id, '') AS a, '' AS b
+		FROM shop_details sd WHERE sd.id = ?`,
+	domain.OwnedProductItem: `SELECT COALESCE(pi.admin_id, '') AS a, COALESCE(sd.admin_id, '') AS b
+		FROM product_items pi LEFT JOIN shop_details sd ON sd.id = pi.shop_id WHERE pi.id = ?`,
+	domain.OwnedPromotion: `SELECT COALESCE(sd.admin_id, '') AS a, '' AS b
+		FROM promotions p LEFT JOIN shop_details sd ON sd.id = p.shop_id WHERE p.id = ?`,
+}
+
+func (c *adminDatabase) ResourceOwners(ctx context.Context, kind domain.OwnedResource, id string) ([]string, bool, error) {
+	query, ok := resourceOwnerQueries[kind]
+	if !ok {
+		return nil, false, fmt.Errorf("unknown resource kind %q", kind)
+	}
+	var rows []struct {
+		A string
+		B string
+	}
+	if err := c.DB.WithContext(ctx).Raw(query, id).Scan(&rows).Error; err != nil {
+		return nil, false, err
+	}
+	if len(rows) == 0 {
+		return nil, false, nil
+	}
+	owners := make([]string, 0, 2)
+	for _, v := range []string{rows[0].A, rows[0].B} {
+		if v != "" {
+			owners = append(owners, v)
+		}
+	}
+	return owners, true, nil
+}
+
 func (c *adminDatabase) GetShopByID(ctx context.Context, shopID string) (shop domain.ShopDetails, err error) {
 	query := `SELECT sd.*, (EXISTS (SELECT 1 FROM shop_offers so WHERE so.shop_id = sd.id)) as has_offers FROM shop_details sd WHERE sd.id = $1`
 	err = c.DB.Raw(query, shopID).Scan(&shop).Error

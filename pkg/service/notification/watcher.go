@@ -223,6 +223,10 @@ func (w *FirestoreWatcher) runSnapshotLoop(ctx context.Context, rule WatchRule) 
 	iter := w.fsClient.Collection(rule.Collection).Snapshots(ctx)
 	defer iter.Stop()
 
+	// The first snapshot of every (re)connect lists each existing document
+	// as added. Only genuinely new ones may notify, or every restart would
+	// re-send a push for every enquiry.
+	initial := true
 	for {
 		snap, err := iter.Next()
 		if err == iterator.Done {
@@ -241,6 +245,9 @@ func (w *FirestoreWatcher) runSnapshotLoop(ctx context.Context, rule WatchRule) 
 
 			isAdded := change.Kind == firestore.DocumentAdded
 			if change.Kind != firestore.DocumentModified && !(isAdded && rule.NotifyOnCreate) {
+				continue
+			}
+			if isReplayedDocument(initial, isAdded, change.Doc.CreateTime, time.Now()) {
 				continue
 			}
 
@@ -278,7 +285,22 @@ func (w *FirestoreWatcher) runSnapshotLoop(ctx context.Context, rule WatchRule) 
 
 			w.dispatchNotifications(ctx, rule, change.Doc.Ref.ID, newData, changes)
 		}
+		initial = false
 	}
+}
+
+// replayMaxAge is how old a document in the first snapshot may be and still
+// count as new. It covers enquiries created while the server was restarting.
+const replayMaxAge = 2 * time.Minute
+
+// isReplayedDocument reports whether an added document in the first snapshot
+// after (re)connecting is an existing one being listed again, not a new one.
+// A missing create time counts as existing, so it never triggers a push.
+func isReplayedDocument(initialSnapshot, isAdded bool, created, now time.Time) bool {
+	if !initialSnapshot || !isAdded {
+		return false
+	}
+	return created.IsZero() || now.Sub(created) > replayMaxAge
 }
 
 // dispatchNotifications sends FCM to users and/or sellers as configured.

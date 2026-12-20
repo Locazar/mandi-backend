@@ -40,7 +40,7 @@ func (u *fcmTokenUseCase) DecodeTokenData(tokenString string) string {
 // Owner resolution: ShopID takes precedence over AdminID.
 func (u *fcmTokenUseCase) SaveFcmToken(fcmToken domain.FcmToken) (domain.FcmToken, error) {
 
-	fmt.Printf("Saving FCM token: %s for owner_id: %s owner_type: %s\n", fcmToken.Token, fcmToken.OwnerID, fcmToken.OwnerType)
+	fmt.Printf("Saving FCM token for owner_id: %s owner_type: %s\n", fcmToken.OwnerID, fcmToken.OwnerType)
 	fmt.Printf("Received FCM token data: ShopID=%s AdminID=%s OwnerID=%s OwnerType=%s\n", fcmToken.ShopID, fcmToken.AdminID, fcmToken.OwnerID, fcmToken.OwnerType)
 	saved, err := u.repo.SaveFcmToken(fcmToken)
 	if err != nil {
@@ -80,7 +80,7 @@ func (u *fcmTokenUseCase) SaveFcmToken(fcmToken domain.FcmToken) (domain.FcmToke
 	}
 
 	if ownerID == "" {
-		log.Printf("WARN [SaveFcmToken]: token saved but no owner_id — skipping sync (token=%s)", saved.Token)
+		log.Printf("WARN [SaveFcmToken]: token saved but no owner_id — skipping sync (token id=%v)", saved.ID)
 		return saved, nil
 	}
 
@@ -131,7 +131,7 @@ func (u *fcmTokenUseCase) UnregisterFcmToken(fcmToken domain.FcmToken) error {
 
 	ctx := context.Background()
 	if err := u.fcmPush.DeleteTokenFromFirestore(ctx, ownerType+"s", ownerID, fcmToken.Token); err != nil {
-		log.Printf("WARN [UnregisterFcmToken]: Firestore cleanup failed for %s %s token=%s: %v", ownerType, ownerID, fcmToken.Token, err)
+		log.Printf("WARN [UnregisterFcmToken]: Firestore cleanup failed for %s %s: %v", ownerType, ownerID, err)
 	}
 
 	return nil

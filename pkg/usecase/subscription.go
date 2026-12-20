@@ -76,9 +76,17 @@ func (uc *subscriptionUseCase) GetSubscriptionStatus(ctx context.Context, userID
 		}, nil
 	}
 
-	// Trial was used but no active sub — check if trial expired or just no subscription
+	// Trial was used and nothing is active. The status stays "trial_expired"
+	// for every caller; had_paid_plan only changes the wording in the app.
+	// A failed lookup falls back to the trial wording.
+	hadPaidPlan, err := uc.subRepo.HasPaidSubscription(ctx, userID)
+	if err != nil {
+		log.Printf("WARN [GetSubscriptionStatus]: paid-plan lookup failed for %s: %v", userID, err)
+		hadPaidPlan = false
+	}
 	return response.SubscriptionStatusResponse{
-		Status: "trial_expired",
+		Status:      "trial_expired",
+		HadPaidPlan: hadPaidPlan,
 	}, nil
 }
 

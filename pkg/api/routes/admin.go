@@ -60,8 +60,9 @@ func AdminRoutes(api *gin.RouterGroup, authHandler handlerInterface.AuthHandler,
 		auth.POST("/logout", authHandler.AdminLogout)
 	}
 
-	// Profile endpoint (accessible without full authentication)
-	api.GET("/profile", adminHandler.GetAdminWithShopVerificationByPhone)
+	// Profile by phone: needs a login. Staff can look up any seller; a
+	// seller only their own number (see the handler).
+	api.GET("/profile", middleware.AuthenticateAdmin(), adminHandler.GetAdminWithShopVerificationByPhone)
 
 	// Product details endpoint (public access)
 	productDetails := api.Group("/product-details")
@@ -72,7 +73,9 @@ func AdminRoutes(api *gin.RouterGroup, authHandler handlerInterface.AuthHandler,
 	// Shop time management
 	shop := api.Group("/shop")
 	{
-		shop.POST("/time/:shop_id", adminHandler.SetShopTime)
+		// Opening/closing a shop needs the owner's (or staff) login. Reading
+		// the hours stays open.
+		shop.POST("/time/:shop_id", middleware.AuthenticateAdmin(), adminHandler.RequireOwner(domain.OwnedShop, handler.IDFromParam("shop_id")), adminHandler.SetShopTime)
 		shop.GET("/time/:shop_id", adminHandler.GetShopTime)
 	}
 
@@ -150,21 +153,31 @@ func AdminRoutes(api *gin.RouterGroup, authHandler handlerInterface.AuthHandler,
 		sellerPromotions.GET("/types/:type_id", promotionHandler.GetPromotionTypeByID)
 		sellerPromotions.GET("/", promotionHandler.GetAllPromotions)
 		sellerPromotions.GET("/:promotion_id", promotionHandler.GetPromotionByID)
-		sellerPromotions.POST("/", promotionHandler.CreatePromotion)
-		sellerPromotions.PUT("/:promotion_id", promotionHandler.UpdatePromotion)
-		sellerPromotions.DELETE("/:promotion_id", promotionHandler.DeletePromotion)
+		// Sellers may only create or change promotions for their own shop.
+		sellerPromotions.POST("/", adminHandler.RequireOwner(domain.OwnedShop, handler.IDFromJSONBody("shop_id")), promotionHandler.CreatePromotion)
+		sellerPromotions.PUT("/:promotion_id", adminHandler.RequireOwner(domain.OwnedPromotion, handler.IDFromParam("promotion_id")), promotionHandler.UpdatePromotion)
+		sellerPromotions.DELETE("/:promotion_id", adminHandler.RequireOwner(domain.OwnedPromotion, handler.IDFromParam("promotion_id")), promotionHandler.DeletePromotion)
 	}
 
 	api.Use(middleware.AuthenticateAdmin())
+
+	// staffOnly limits a route to Locazar platform staff. Seller and customer
+	// accounts also hold admin tokens, so every admin-portal-only route in
+	// this shared tree must carry it (or RequirePermission). None of these
+	// routes is called by the seller apps (Flutter or iOS) or customer apps.
+	staffOnly := adminHandler.RequireStaff()
+	// staffWrites keeps reads open (the seller apps read the catalogue) and
+	// limits create/update/delete to staff.
+	staffWrites := adminHandler.RequireStaffForWrites()
 	{
 		// Common routes
 		api.GET("/banner", offerHandler.GetBanners)
 		// Dashboard stats
-		api.GET("/dashboard/stats", adminHandler.GetDashboardStats)
+		api.GET("/dashboard/stats", staffOnly, adminHandler.GetDashboardStats)
 		// Dashboard growth series (per-day sellers/customers, default last 7 days)
-		api.GET("/dashboard/growth", adminHandler.GetDashboardGrowth)
+		api.GET("/dashboard/growth", staffOnly, adminHandler.GetDashboardGrowth)
 		// user side
-		user := api.Group("/users")
+		user := api.Group("/users", staffOnly)
 		{
 			user.GET("/", adminHandler.GetAllUsers)
 			user.PATCH("/block", adminHandler.BlockUser)
@@ -227,7 +240,7 @@ func AdminRoutes(api *gin.RouterGroup, authHandler handlerInterface.AuthHandler,
 		}
 
 		//department
-		department := api.Group("/departments")
+		department := api.Group("/departments", staffWrites)
 		{
 			department.GET("/:department_id", middleware.TrimSpaces(), productHandler.GetDepartmentByID)
 			department.POST("/", middleware.TrimSpaces(), productHandler.CreateDepartment)
@@ -300,11 +313,11 @@ func AdminRoutes(api *gin.RouterGroup, authHandler handlerInterface.AuthHandler,
 			}
 		}
 		// flat delete routes used by admin-portal
-		api.DELETE("/categories/:category_id", productHandler.DeleteCategory)
-		api.DELETE("/sub-categories/:sub_category_id", productHandler.DeleteSubCategory)
+		api.DELETE("/categories/:category_id", staffOnly, productHandler.DeleteCategory)
+		api.DELETE("/sub-categories/:sub_category_id", staffOnly, productHandler.DeleteSubCategory)
 
 		// brand
-		brand := api.Group("/brands")
+		brand := api.Group("/brands", staffWrites)
 		{
 			brand.POST("", branHandler.Save)
 			brand.GET("", branHandler.FindAll)
@@ -329,11 +342,12 @@ func AdminRoutes(api *gin.RouterGroup, authHandler handlerInterface.AuthHandler,
 			productItem.GET("", productHandler.GetAllProductItemsAdmin())
 			productItem.GET("/lowViewproductitems", productHandler.FindLowViewProductItems)
 			productItem.GET("/shop/:shop_id", productHandler.GetProductItemsByShopID())
-			productItem.POST("", productHandler.SaveProductItem)
+			// Sellers may only add items to, and change items of, their own shop.
+			productItem.POST("", adminHandler.RequireOwner(domain.OwnedShop, handler.IDFromForm("shop_id")), productHandler.SaveProductItem)
 			productItem.GET("/:product_item_id", productHandler.GetProductItemByID)
-			productItem.DELETE("/:product_item_id", productHandler.DeleteProductItem)
-			productItem.PUT("/:product_item_id", productHandler.UpdateProductItem)
-			productItem.PATCH("/:product_item_id/stock", productHandler.UpdateProductItemStock)
+			productItem.DELETE("/:product_item_id", adminHandler.RequireOwner(domain.OwnedProductItem, handler.IDFromParam("product_item_id")), productHandler.DeleteProductItem)
+			productItem.PUT("/:product_item_id", adminHandler.RequireOwner(domain.OwnedProductItem, handler.IDFromParam("product_item_id")), productHandler.UpdateProductItem)
+			productItem.PATCH("/:product_item_id/stock", adminHandler.RequireOwner(domain.OwnedProductItem, handler.IDFromParam("product_item_id")), productHandler.UpdateProductItemStock)
 			// productItem.GET("/lowViewproductitems", productHandler.FindLowViewProductItems)
 
 			productView := productItem.Group("/:product_item_id/view")
@@ -343,7 +357,7 @@ func AdminRoutes(api *gin.RouterGroup, authHandler handlerInterface.AuthHandler,
 
 		}
 		// 	// order
-		order := api.Group("/orders")
+		order := api.Group("/orders", staffOnly)
 		{
 			order.GET("/all", orderHandler.GetAllShopOrders)
 			order.GET("/:shop_order_id/items", orderHandler.GetAllOrderItemsAdmin())
@@ -361,7 +375,7 @@ func AdminRoutes(api *gin.RouterGroup, authHandler handlerInterface.AuthHandler,
 		}
 
 		// payment_method
-		paymentMethod := api.Group("/payment-methods")
+		paymentMethod := api.Group("/payment-methods", staffOnly)
 		{
 			paymentMethod.GET("/", paymentHandler.GetAllPaymentMethodsAdmin())
 			// paymentMethod.POST("/", paymentHandler.AddPaymentMethod)
@@ -399,13 +413,13 @@ func AdminRoutes(api *gin.RouterGroup, authHandler handlerInterface.AuthHandler,
 		}
 
 		// sales report
-		sales := api.Group("/sales")
+		sales := api.Group("/sales", staffOnly)
 		{
 			sales.GET("/", adminHandler.GetFullSalesReport)
 		}
 
 		// stock
-		stock := api.Group("/stocks")
+		stock := api.Group("/stocks", staffOnly)
 		{
 			stock.GET("/", stockHandler.GetAllStocks)
 
@@ -526,23 +540,23 @@ func AdminRoutes(api *gin.RouterGroup, authHandler handlerInterface.AuthHandler,
 
 		// Shop subscription list + grant — must be declared before the /shops
 		// group so the /shop-subscriptions path is not ambiguous.
-		api.GET("/shop-subscriptions", adminHandler.GetShopSubscriptions)
+		api.GET("/shop-subscriptions", staffOnly, adminHandler.GetShopSubscriptions)
 
 		shop := api.Group("/shops")
 		{
 			shop.POST("/", adminHandler.CreateShop)
-			shop.GET("/", adminHandler.GetAllShops)
-			shop.GET("/search", adminHandler.SearchShops)
-			shop.GET("/conflicts", adminHandler.GetShopConflicts)
-			shop.GET("/:shop_id", adminHandler.GetShopByID)
+			shop.GET("/", staffOnly, adminHandler.GetAllShops)
+			shop.GET("/search", staffOnly, adminHandler.SearchShops)
+			shop.GET("/conflicts", staffOnly, adminHandler.GetShopConflicts)
+			shop.GET("/:shop_id", staffOnly, adminHandler.GetShopByID)
 			shop.PUT("/", adminHandler.UpdateShop)
 			shop.PUT("/:shop_id", adminHandler.UploadShopById)
 			shop.GET("/shop_details", adminHandler.GetShopByOwnerID)
-			shop.POST("/verify", adminHandler.VerifyShop)
+			shop.POST("/verify", staffOnly, adminHandler.VerifyShop)
 			shop.POST("/submit-for-review", adminHandler.SubmitShopForReview)
-			shop.POST("/:shop_id/approve", adminHandler.ApproveShop)
-			shop.POST("/:shop_id/reject", adminHandler.RejectShop)
-			shop.POST("/:shop_id/subscription", adminHandler.AdminGrantSubscription)
+			shop.POST("/:shop_id/approve", staffOnly, adminHandler.ApproveShop)
+			shop.POST("/:shop_id/reject", staffOnly, adminHandler.RejectShop)
+			shop.POST("/:shop_id/subscription", staffOnly, adminHandler.AdminGrantSubscription)
 			shop.GET("/verify-status", adminHandler.GetVerificationStatus)
 
 			shop.POST("/upload-profile-image", middleware.AuthenticateAdmin(), adminHandler.UploadAdminProfileImage)
@@ -728,7 +742,7 @@ func AdminRoutes(api *gin.RouterGroup, authHandler handlerInterface.AuthHandler,
 		}
 
 		// Alert template admin CRUD
-		alertTemplates := api.Group("/alert-templates")
+		alertTemplates := api.Group("/alert-templates", staffOnly)
 		{
 			alertTemplates.GET("", alertTemplateHandler.ListTemplates)
 			alertTemplates.POST("", alertTemplateHandler.CreateTemplate)
@@ -739,24 +753,24 @@ func AdminRoutes(api *gin.RouterGroup, authHandler handlerInterface.AuthHandler,
 		}
 
 		// Job admin (read-only)
-		jobs := api.Group("/jobs")
+		jobs := api.Group("/jobs", staffOnly)
 		{
 			jobs.GET("/", jobHandler.GetAllJobs())
 		}
-		jobCategories := api.Group("/job-categories")
+		jobCategories := api.Group("/job-categories", staffOnly)
 		{
 			jobCategories.GET("/", jobCategoryHandler.GetAllJobCategories())
 		}
 
 		// Seller job postings — admin review and visibility control
-		sellerJobs := api.Group("/seller-jobs")
+		sellerJobs := api.Group("/seller-jobs", staffOnly)
 		{
 			sellerJobs.GET("/", jobHandler.AdminGetSellerJobPostings())
 			sellerJobs.PUT("/:id/active", jobHandler.AdminSetSellerJobPostingActive())
 		}
 
 		// Guide video management
-		guideVideos := api.Group("/guide-videos")
+		guideVideos := api.Group("/guide-videos", staffOnly)
 		{
 			guideVideos.GET("", sellerGuideHandler.GetGuideVideos)
 			guideVideos.POST("", sellerGuideHandler.UploadGuideVideo)
@@ -765,7 +779,7 @@ func AdminRoutes(api *gin.RouterGroup, authHandler handlerInterface.AuthHandler,
 		}
 
 		// Training video management
-		trainingVideos := api.Group("/training-videos")
+		trainingVideos := api.Group("/training-videos", staffOnly)
 		{
 			trainingVideos.GET("", sellerGuideHandler.GetTrainingVideos)
 			trainingVideos.POST("", sellerGuideHandler.UploadTrainingVideo)
@@ -775,7 +789,7 @@ func AdminRoutes(api *gin.RouterGroup, authHandler handlerInterface.AuthHandler,
 
 		// Product upload guide video management (per-department, with a
 		// "default" folder used as fallback for departments with none).
-		productUploadGuideVideos := api.Group("/product-upload-guide-videos")
+		productUploadGuideVideos := api.Group("/product-upload-guide-videos", staffOnly)
 		{
 			productUploadGuideVideos.GET("", sellerGuideHandler.GetProductUploadGuideVideos)
 			productUploadGuideVideos.POST("", sellerGuideHandler.UploadProductUploadGuideVideo)
@@ -785,7 +799,7 @@ func AdminRoutes(api *gin.RouterGroup, authHandler handlerInterface.AuthHandler,
 	}
 
 	// Badge counts for admin portal nav pills (all DB-backed counts in one call).
-	api.GET("/badge-counts", middleware.AuthenticateAdmin(), notifyCustomerRequestHandler.BadgeCounts)
+	api.GET("/badge-counts", middleware.AuthenticateAdmin(), staffOnly, notifyCustomerRequestHandler.BadgeCounts)
 
 	// Notify-customer requests: sellers submit on completed/rejected deals;
 	// admin portal lists and actions them.
@@ -793,37 +807,37 @@ func AdminRoutes(api *gin.RouterGroup, authHandler handlerInterface.AuthHandler,
 	notifyReqs := api.Group("/notify-customer-requests")
 	{
 		notifyReqs.POST("", middleware.AuthenticateUser(), notifyCustomerRequestHandler.Submit)
-		notifyReqs.GET("", middleware.AuthenticateAdmin(), notifyCustomerRequestHandler.List)
-		notifyReqs.PATCH("/:id/action", middleware.AuthenticateAdmin(), notifyCustomerRequestHandler.MarkActioned)
+		notifyReqs.GET("", middleware.AuthenticateAdmin(), staffOnly, notifyCustomerRequestHandler.List)
+		notifyReqs.PATCH("/:id/action", middleware.AuthenticateAdmin(), staffOnly, notifyCustomerRequestHandler.MarkActioned)
 	}
 
 	// Shop product enquiries: submitted publicly by website visitors on shop profile pages;
 	// admin portal lists them and can action (notify seller to add products).
 	shopEnquiries := api.Group("/shop-product-enquiries")
 	{
-		shopEnquiries.GET("", middleware.AuthenticateAdmin(), shopProductEnquiryHandler.List)
-		shopEnquiries.PATCH("/:id/action", middleware.AuthenticateAdmin(), shopProductEnquiryHandler.MarkActioned)
-		shopEnquiries.POST("/:id/notify", middleware.AuthenticateAdmin(), shopProductEnquiryHandler.NotifyShop)
+		shopEnquiries.GET("", middleware.AuthenticateAdmin(), staffOnly, shopProductEnquiryHandler.List)
+		shopEnquiries.PATCH("/:id/action", middleware.AuthenticateAdmin(), staffOnly, shopProductEnquiryHandler.MarkActioned)
+		shopEnquiries.POST("/:id/notify", middleware.AuthenticateAdmin(), staffOnly, shopProductEnquiryHandler.NotifyShop)
 	}
 
 	// WhatsApp relay chats — admin view of customer↔seller relay conversations.
 	waChats := api.Group("/wa-chats")
 	{
-		waChats.GET("", middleware.AuthenticateAdmin(), waRelayHandler.ListChats)
-		waChats.GET("/stats", middleware.AuthenticateAdmin(), waRelayHandler.Stats)
-		waChats.GET("/:id", middleware.AuthenticateAdmin(), waRelayHandler.GetChat)
+		waChats.GET("", middleware.AuthenticateAdmin(), staffOnly, waRelayHandler.ListChats)
+		waChats.GET("/stats", middleware.AuthenticateAdmin(), staffOnly, waRelayHandler.Stats)
+		waChats.GET("/:id", middleware.AuthenticateAdmin(), staffOnly, waRelayHandler.GetChat)
 	}
 
 	// Lead requests — submitted by customers from the SEO landing page;
 	// admin portal lists and updates status.
 	leadRequests := api.Group("/lead-requests")
 	{
-		leadRequests.GET("", middleware.AuthenticateAdmin(), leadRequestHandler.List)
-		leadRequests.PATCH("/:id/status", middleware.AuthenticateAdmin(), leadRequestHandler.UpdateStatus)
+		leadRequests.GET("", middleware.AuthenticateAdmin(), staffOnly, leadRequestHandler.List)
+		leadRequests.PATCH("/:id/status", middleware.AuthenticateAdmin(), staffOnly, leadRequestHandler.UpdateStatus)
 	}
 
 	shopActionLogs := api.Group("/shop/action-logs")
 	{
-		shopActionLogs.GET("", middleware.AuthenticateAdmin(), shopActionLogHandler.List)
+		shopActionLogs.GET("", middleware.AuthenticateAdmin(), staffOnly, shopActionLogHandler.List)
 	}
 }

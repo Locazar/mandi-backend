@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 type ModerationResponse struct {
@@ -78,6 +79,21 @@ func SetImageModerationEnabled(enabled bool) { imageModerationEnabled = enabled 
 // ImageModerationEnabled reports whether the third-party moderation check is active.
 func ImageModerationEnabled() bool { return imageModerationEnabled }
 
+// Sightengine credentials, set once at startup from SIGHTENGINE_API_USER and
+// SIGHTENGINE_API_SECRET. They are never written to logs.
+var sightengineUser, sightengineSecret string
+
+// SetImageModerationCredentials configures the Sightengine API credentials.
+func SetImageModerationCredentials(user, secret string) {
+	sightengineUser = strings.TrimSpace(user)
+	sightengineSecret = strings.TrimSpace(secret)
+}
+
+// ImageModerationConfigured reports whether Sightengine credentials are set.
+func ImageModerationConfigured() bool {
+	return sightengineUser != "" && sightengineSecret != ""
+}
+
 // CheckNudity runs the uploaded image through Sightengine's moderation models.
 // It reports whether the image must be rejected and, when it must, a short
 // human-readable reason naming the category that tripped, so callers never tell
@@ -87,6 +103,11 @@ func ImageModerationEnabled() bool { return imageModerationEnabled }
 // accepts every image without contacting the third-party API.
 func CheckNudity(path string) (bool, string, error) {
 	if !imageModerationEnabled {
+		return false, "", nil
+	}
+	// Turned on without credentials: accept the image rather than block every
+	// upload. Startup logs a warning for this case.
+	if !ImageModerationConfigured() {
 		return false, "", nil
 	}
 
@@ -118,8 +139,8 @@ func CheckNudity(path string) (bool, string, error) {
 	// if even one model name here is invalid — verify a name against
 	// https://sightengine.com/docs/models before adding it back.
 	_ = writer.WriteField("models", "nudity-2.1,gore-2.0,violence,self-harm,weapon,offensive,scam,tobacco,recreational_drug,alcohol")
-	_ = writer.WriteField("api_user", "1350960651")
-	_ = writer.WriteField("api_secret", "xD7trXQ3EDEzJsd4Msy5bZzVZCXADoJf")
+	_ = writer.WriteField("api_user", sightengineUser)
+	_ = writer.WriteField("api_secret", sightengineSecret)
 
 	err = writer.Close()
 	if err != nil {

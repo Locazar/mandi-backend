@@ -71,3 +71,5 @@ stdout.log
 # Planning artifacts kept local-only
 /spec/
 
+/fcm_token.sql
+/deploy/postgres-secret.yaml

@@ -95,6 +95,9 @@ type AdminRepository interface {
 	SearchShops(ctx context.Context, filter request.ShopSearch) ([]domain.ShopDetails, error)
 	GetShopConflicts(ctx context.Context, radiusMeters float64) ([]domain.ShopConflict, error)
 	GetShopByID(ctx context.Context, shopID string) (shop domain.ShopDetails, err error)
+	// ResourceOwners returns the admin ids that own a shop-scoped record, and
+	// whether the record exists.
+	ResourceOwners(ctx context.Context, kind domain.OwnedResource, id string) (owners []string, exists bool, err error)
 	UpdateShop(ctx context.Context, shop map[string]interface{}, shopId string) (map[string]interface{}, error)
 	GetShopByOwnerID(ctx context.Context, ownerID string) (shop domain.ShopDetails, err error)
 	SendNotificationToUser(ctx context.Context, userID string, message string) error

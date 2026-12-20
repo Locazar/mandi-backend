@@ -223,7 +223,7 @@ func (c *authUseCase) LoginOtpVerify(ctx context.Context, otpVerifyDetails reque
 	log.Printf("[VerifyOTP user] skipOTPValidation=%v otp_id=%s", c.skipOTPValidation, otpVerifyDetails.OtpID)
 	if !c.skipOTPValidation {
 		if err := c.otpService.VerifyOTP(otpVerifyDetails.Otp, otpSession.OtpHash); err != nil {
-			return "", ErrInvalidOtp
+			return "", wrongOtpError(err)
 		}
 	}
 
@@ -538,7 +538,7 @@ func (c *authUseCase) SingUpOtpVerify(ctx context.Context,
 	log.Printf("[VerifyOTP signup] skipOTPValidation=%v otp_id=%s", c.skipOTPValidation, otpVerifyDetails.OtpID)
 	if !c.skipOTPValidation {
 		if err := c.otpService.VerifyOTP(otpVerifyDetails.Otp, otpSession.OtpHash); err != nil {
-			return "", ErrInvalidOtp
+			return "", wrongOtpError(err)
 		}
 	}
 

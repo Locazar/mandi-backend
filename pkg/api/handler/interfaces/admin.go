@@ -13,6 +13,13 @@ type AdminHandler interface {
 	// RequirePermission is route-group middleware — see the implementation
 	// doc comment in pkg/api/handler/admin.go for what it enforces.
 	RequirePermission(key domain.PermissionKey) gin.HandlerFunc
+	// RequireStaff limits a route to platform staff (not sellers/customers).
+	RequireStaff() gin.HandlerFunc
+	// RequireStaffForWrites lets reads through and limits writes to staff.
+	RequireStaffForWrites() gin.HandlerFunc
+	// RequireOwner lets staff through, and anyone else only for records in
+	// their own shop.
+	RequireOwner(kind domain.OwnedResource, idFrom func(*gin.Context) string) gin.HandlerFunc
 
 	GetAllUsers(ctx *gin.Context)
 	BlockUser(ctx *gin.Context)

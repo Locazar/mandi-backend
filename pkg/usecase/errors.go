@@ -20,7 +20,23 @@
 // without intermediate branching in the usecase.
 package usecase
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/rohit221990/mandi-backend/pkg/service/otp"
+)
+
+// wrongOtpError maps a failed OTP check to the error shown to the user.
+func wrongOtpError(err error) error {
+	if isTooManyOtpAttempts(err) {
+		return ErrOtpTooManyAttempts
+	}
+	return ErrInvalidOtp
+}
+
+func isTooManyOtpAttempts(err error) bool {
+	return errors.Is(err, otp.ErrTooManyAttempts)
+}
 
 var (
 	// login
@@ -32,6 +48,8 @@ var (
 	// otp
 	ErrOtpExpired = errors.New("otp session expired")
 	ErrInvalidOtp = errors.New("Invalid OTP, Please try again")
+	// ErrOtpTooManyAttempts: the code was tried too many times.
+	ErrOtpTooManyAttempts = errors.New("Too many wrong attempts. Please request a new OTP.")
 
 	// refresh token
 	ErrInvalidRefreshToken    = errors.New("invalid refresh token")

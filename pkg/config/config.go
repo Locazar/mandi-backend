@@ -132,6 +132,11 @@ type Config struct {
 	// rejected on moderation grounds. Set true to turn the check back on.
 	ImageModerationEnabled bool `mapstructure:"IMAGE_MODERATION_ENABLED"`
 
+	// Sightengine credentials for the image moderation check. Kept in the
+	// environment, never in source.
+	SightengineAPIUser   string `mapstructure:"SIGHTENGINE_API_USER"`
+	SightengineAPISecret string `mapstructure:"SIGHTENGINE_API_SECRET"`
+
 	// EnquiryAutoRejectHours is how long an enquiry may sit awaiting a reply
 	// (from whichever side owes one) before the cmd/enquiry-autoreject sweep
 	// auto-rejects it. 0 disables the sweep entirely — ships dark by default.
@@ -259,6 +264,8 @@ var envsNames = []string{
 	"SUBSCRIPTION_GATE_ENABLED",
 	"SEARCH_RANKING_ENABLED",
 	"IMAGE_MODERATION_ENABLED",
+	"SIGHTENGINE_API_USER",
+	"SIGHTENGINE_API_SECRET",
 }
 
 // DefaultOTPExpirySeconds is the OTP validity used when OTP_EXPIRY_SECONDS is

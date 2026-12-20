@@ -128,6 +128,18 @@ func (stubAdminHandler) RequirePermission(key domain.PermissionKey) gin.HandlerF
 	return func(c *gin.Context) {}
 }
 
+func (stubAdminHandler) RequireStaff() gin.HandlerFunc {
+	return func(c *gin.Context) {}
+}
+
+func (stubAdminHandler) RequireStaffForWrites() gin.HandlerFunc {
+	return func(c *gin.Context) {}
+}
+
+func (stubAdminHandler) RequireOwner(domain.OwnedResource, func(*gin.Context) string) gin.HandlerFunc {
+	return func(c *gin.Context) {}
+}
+
 // The enquiry-mode admin routes register without a gin path conflict next to
 // the real neighbouring /api/admin registrations, and are in the route tree.
 func TestEnquiryModeAdminRoutes_NoGinConflict(t *testing.T) {

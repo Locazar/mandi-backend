@@ -256,7 +256,7 @@ func (c *adminUseCase) AdminSignUpOtpVerify(ctx context.Context,
 	log.Printf("[VerifyOTP admin] skipOTPValidation=%v otp_id=%s", c.skipOTPValidation, otpVerifyDetails.OtpID)
 	if !c.skipOTPValidation {
 		if err := c.otpService.VerifyOTP(otpVerifyDetails.Otp, otpSession.OtpHash); err != nil {
-			return "", domain.ShopDetails{}, ErrInvalidOtp
+			return "", domain.ShopDetails{}, wrongOtpError(err)
 		}
 	}
 
@@ -306,7 +306,7 @@ func (c *adminUseCase) GenerateAccessToken(ctx context.Context, tokenParams serv
 	}
 
 	tokenRes, err := c.tokenService.GenerateToken(tokenReq)
-	fmt.Printf("Token generation result for userID: %s, userType: %s, tokenRes: %+v, error: %v\n", tokenParams.UserID, tokenParams.UserType, tokenRes, err)
+	fmt.Printf("Token generation result for userID: %s, userType: %s, error: %v\n", tokenParams.UserID, tokenParams.UserType, err)
 	if err != nil {
 		return "", fmt.Errorf("failed to generate access token \nerror:%w", err)
 	}
@@ -908,6 +908,9 @@ func (c *adminUseCase) VerifyShopPhoneChangeOtp(ctx context.Context, callerID, o
 	}
 	if !c.skipOTPValidation {
 		if err := c.otpService.VerifyOTP(otp, otpSession.OtpHash); err != nil {
+			if isTooManyOtpAttempts(err) {
+				return "", domain.ValidationError("otp", ErrOtpTooManyAttempts.Error())
+			}
 			return "", domain.ValidationError("otp", "incorrect OTP")
 		}
 	}
@@ -1607,6 +1610,10 @@ func (c *adminUseCase) GetAllShops(ctx context.Context, pagination request.Pagin
 	return shops, nil
 }
 
+func (c *adminUseCase) ResourceOwners(ctx context.Context, kind domain.OwnedResource, id string) ([]string, bool, error) {
+	return c.adminRepo.ResourceOwners(ctx, kind, id)
+}
+
 func (c *adminUseCase) GetShopByID(ctx context.Context, shopID string) (shop domain.ShopDetails, err error) {
 	shop, err = c.adminRepo.GetShopByID(ctx, shopID)
 	if err != nil {
@@ -1726,6 +1733,9 @@ func (c *adminUseCase) verifyDocumentOtp(ctx context.Context, adminID, otp strin
 	log.Printf("[VerifyOTP document] skipOTPValidation=%v admin_id=%s", c.skipOTPValidation, adminID)
 	if !c.skipOTPValidation {
 		if err := c.otpService.VerifyOTP(otp, otpSession.OtpHash); err != nil {
+			if isTooManyOtpAttempts(err) {
+				return domain.ValidationError("otp", ErrOtpTooManyAttempts.Error())
+			}
 			return domain.ValidationError("otp", "incorrect OTP")
 		}
 	}

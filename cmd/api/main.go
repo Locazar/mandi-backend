@@ -48,6 +48,10 @@ func main() {
 
 	// Configure the third-party image moderation check on uploads (disabled by default).
 	utils.SetImageModerationEnabled(cfg.ImageModerationEnabled)
+	utils.SetImageModerationCredentials(cfg.SightengineAPIUser, cfg.SightengineAPISecret)
+	if cfg.ImageModerationEnabled && !utils.ImageModerationConfigured() {
+		log.Println("WARN: IMAGE_MODERATION_ENABLED is on but SIGHTENGINE_API_USER / SIGHTENGINE_API_SECRET are not set; images are accepted without moderation")
+	}
 
 	// Configure the "scan photo -> draft listing" AI endpoint (ships dark by default).
 	handler.SetAIListingSuggestionEnabled(cfg.AIListingSuggestionEnabled)

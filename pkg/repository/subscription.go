@@ -67,6 +67,16 @@ func (r *subscriptionDatabase) FindActiveSubscriptionByUserID(ctx context.Contex
 	return sub, err
 }
 
+// HasPaidSubscription reports whether the user has ever had a non-trial
+// subscription (paid, or granted by staff), active or not.
+func (r *subscriptionDatabase) HasPaidSubscription(ctx context.Context, userID string) (bool, error) {
+	var count int64
+	err := r.db.WithContext(ctx).Model(&domain.UserSubscription{}).
+		Where("user_id = ? AND is_trial = ?", userID, false).
+		Limit(1).Count(&count).Error
+	return count > 0, err
+}
+
 func (r *subscriptionDatabase) FindSubscriptionPlanByName(ctx context.Context, name string) (domain.SubscriptionPlan, error) {
 	var plan domain.SubscriptionPlan
 	err := r.db.Where("name = ?", name).First(&plan).Error

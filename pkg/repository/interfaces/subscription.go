@@ -17,6 +17,7 @@ type SubscriptionRepository interface {
 	FindPaidSubscriptionPlans(ctx context.Context) ([]domain.SubscriptionPlan, error)
 	FindPaidOrdersByUserID(ctx context.Context, userID string) ([]domain.BillingOrder, error)
 	FindActiveSubscriptionByUserID(ctx context.Context, userID string) (domain.UserSubscription, error)
+	HasPaidSubscription(ctx context.Context, userID string) (bool, error)
 	ActivateSubscription(ctx context.Context, sub domain.UserSubscription) error
 	DeactivateTrialSubscription(ctx context.Context, userID string) error
 	// SumGSTCollected returns the total GST collected from paid subscription

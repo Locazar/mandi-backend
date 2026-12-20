@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rohit221990/mandi-backend/pkg/api/handler/request"
 	"github.com/rohit221990/mandi-backend/pkg/api/handler/response"
+	"github.com/rohit221990/mandi-backend/pkg/domain"
 	usecaseInterfaces "github.com/rohit221990/mandi-backend/pkg/usecase/interfaces"
 	"github.com/rohit221990/mandi-backend/pkg/utils"
 )
@@ -41,6 +42,9 @@ func (h *NotificationHandler) RegisterDeviceToken(ctx *gin.Context) {
 		response.ErrorResponse(ctx, http.StatusBadRequest, "Validation failed", err, nil)
 		return
 	}
+	if !ownsPushAccount(ctx, req.OwnerID) {
+		return
+	}
 	if err := h.notificationUsecase.RegisterDeviceToken(ctx.Request.Context(), req); err != nil {
 		response.ErrorResponse(ctx, http.StatusInternalServerError, "Failed to register device token", err, nil)
 		return
@@ -65,6 +69,9 @@ func (h *NotificationHandler) UnregisterDeviceToken(ctx *gin.Context) {
 	var req request.UnregisterDeviceToken
 	if err := ctx.ShouldBindJSON(&req); err != nil {
 		response.ErrorResponse(ctx, http.StatusBadRequest, "Validation failed", err, nil)
+		return
+	}
+	if !ownsPushAccount(ctx, req.OwnerID) {
 		return
 	}
 	if err := h.notificationUsecase.UnregisterDeviceToken(ctx.Request.Context(), req); err != nil {
@@ -112,6 +119,10 @@ func (h *NotificationHandler) SendPushNotification(ctx *gin.Context) {
 // customer inquiry page; the backend looks up the customer's FCM tokens and
 // fires the push.
 func (h *NotificationHandler) SendEnquiryReminder(ctx *gin.Context) {
+	if isGuestCaller(ctx) {
+		response.ErrorResponse(ctx, http.StatusForbidden, "Please log in to send reminders", nil, nil)
+		return
+	}
 	var req request.EnquiryReminderRequest
 	if err := ctx.ShouldBindJSON(&req); err != nil {
 		response.ErrorResponse(ctx, http.StatusBadRequest, "Validation failed", err, nil)
@@ -149,6 +160,10 @@ func (h *NotificationHandler) SendEnquiryReminder(ctx *gin.Context) {
 // The one-shot guard (pickupReminderSent flag) is managed in Firestore by the
 // seller app; the backend simply fires the push.
 func (h *NotificationHandler) SendDealPickupReminder(ctx *gin.Context) {
+	if isGuestCaller(ctx) {
+		response.ErrorResponse(ctx, http.StatusForbidden, "Please log in to send reminders", nil, nil)
+		return
+	}
 	var req request.DealPickupReminderRequest
 	if err := ctx.ShouldBindJSON(&req); err != nil {
 		response.ErrorResponse(ctx, http.StatusBadRequest, "Validation failed", err, nil)
@@ -253,11 +268,18 @@ func (h *NotificationHandler) GetNotificationsBy(ctx *gin.Context) {
 		response.ErrorResponse(ctx, http.StatusBadRequest, "Invalid query parameters", err, nil)
 		return
 	}
-	if filter.UserID == "" {
-		if uid := utils.GetUserIdFromContext(ctx); uid != "" {
-			filter.UserID = uid
-		}
+	// Callers only ever see their own notifications, whatever ids the query
+	// names. No app passes other ids today.
+	callerID := utils.GetUserIdFromContext(ctx)
+	if callerID == "" {
+		response.ErrorResponse(ctx, http.StatusUnauthorized, "Please log in to see notifications", nil, nil)
+		return
 	}
+	filter.UserID = callerID
+	if filter.AdminID != callerID {
+		filter.AdminID = ""
+	}
+	filter.ShopID = ""
 	pagination := request.GetPagination(ctx)
 	notifications, err := h.notificationUsecase.GetNotificationsBy(ctx.Request.Context(), filter, pagination)
 	if err != nil {
@@ -295,4 +317,26 @@ func (h *NotificationHandler) MarkNotificationAsRead(ctx *gin.Context) {
 // GenerateFCMToken is a backward-compatible alias for RegisterDeviceToken.
 func (h *NotificationHandler) GenerateFCMToken(ctx *gin.Context) {
 	h.RegisterDeviceToken(ctx)
+}
+
+// ownsPushAccount allows registering or removing a device token only for the
+// logged-in account itself, so nobody can receive another person's
+// notifications. Guests have no account to receive them. Writes the error
+// response and returns false when not allowed.
+func ownsPushAccount(ctx *gin.Context, ownerID string) bool {
+	callerID := utils.GetUserIdFromContext(ctx)
+	if callerID == "" || isGuestCaller(ctx) {
+		response.ErrorResponse(ctx, http.StatusUnauthorized, "Please log in to turn on notifications", nil, nil)
+		return false
+	}
+	if ownerID != callerID {
+		response.ErrorResponse(ctx, http.StatusForbidden, "You can only turn on notifications for your own account", nil, nil)
+		return false
+	}
+	return true
+}
+
+// isGuestCaller reports whether the request carries a no-login guest token.
+func isGuestCaller(ctx *gin.Context) bool {
+	return domain.PrefixOf(utils.GetUserIdFromContext(ctx)) == domain.PrefixGuest
 }

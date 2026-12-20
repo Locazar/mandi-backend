@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -41,6 +42,26 @@ func (r AdminRole) IsValid() bool {
 	}
 	return false
 }
+
+// IsPlatformStaff reports whether the role belongs to a Locazar platform user
+// (admin-portal staff). Seller and customer accounts sign up with a blank role
+// (see migration 000025 and SaveAdmin); "seller" is treated the same way. Any
+// other value — a built-in role or a custom role from the roles table — is
+// staff.
+func (r AdminRole) IsPlatformStaff() bool {
+	trimmed := AdminRole(strings.TrimSpace(string(r)))
+	return trimmed != "" && trimmed != AdminRoleSeller
+}
+
+// OwnedResource names a kind of record that belongs to one seller's shop, for
+// "you can only change your own" checks.
+type OwnedResource string
+
+const (
+	OwnedShop        OwnedResource = "shop"
+	OwnedProductItem OwnedResource = "product_item"
+	OwnedPromotion   OwnedResource = "promotion"
+)
 
 // VerificationStatusType is the shop verification review state.
 type VerificationStatusType string

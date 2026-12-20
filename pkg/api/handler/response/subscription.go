@@ -31,6 +31,10 @@ type SubscriptionStatusResponse struct {
 	EndDate       string `json:"end_date,omitempty"`
 	DaysRemaining int    `json:"days_remaining"`
 	IsTrial       bool   `json:"is_trial"`
+	// HadPaidPlan is set with status "trial_expired" when the seller once had
+	// a paid plan, so the app can say "your plan has ended" rather than
+	// "your trial has ended". The status itself is unchanged.
+	HadPaidPlan bool `json:"had_paid_plan"`
 }
 
 type SubscriptionPlanResponse struct {

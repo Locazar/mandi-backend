@@ -60,7 +60,7 @@ func (r *fcmTokenRepository) SaveFcmToken(fcmToken domain.FcmToken) (domain.FcmT
 }
 
 func (r *fcmTokenRepository) UnregisterFcmToken(fcmToken domain.FcmToken) error {
-	fmt.Printf("Unregistering FCM token: %s for owner_id: %s owner_type: %s\n", fcmToken.Token, fcmToken.OwnerID, fcmToken.OwnerType)
+	fmt.Printf("Unregistering FCM token for owner_id: %s owner_type: %s\n", fcmToken.OwnerID, fcmToken.OwnerType)
 	if fcmToken.Token == "" {
 		return fmt.Errorf("token is required")
 	}

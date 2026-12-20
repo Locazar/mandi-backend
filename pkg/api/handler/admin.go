@@ -168,6 +168,18 @@ func (a *adminHandler) GetAdminWithShopVerificationByPhone(ctx *gin.Context) {
 		return
 	}
 
+	// This returns PAN, email and Aadhaar details, so a seller may only look
+	// up their own number. Staff may look up anyone.
+	caller, ok := a.resolveCaller(ctx)
+	if !ok {
+		return
+	}
+	if !caller.Role.IsPlatformStaff() && !samePhone(phone, caller.Mobile) {
+		appErr := domain.ForbiddenError("You can only view your own profile")
+		response.ErrorResponse(ctx, appErr.StatusCode, appErr.Message, appErr, nil)
+		return
+	}
+
 	adminData, shopVerificationData, err := a.adminUseCase.GetAdminWithShopVerificationByPhone(ctx, phone)
 	if err != nil {
 		response.ErrorResponse(ctx, http.StatusInternalServerError, "Failed to retrieve admin data", err, nil)
@@ -176,6 +188,27 @@ func (a *adminHandler) GetAdminWithShopVerificationByPhone(ctx *gin.Context) {
 
 	responseData := response.ConvertAdminToResponse(adminData, shopVerificationData)
 	response.SuccessResponse(ctx, http.StatusOK, "Successfully retrieved admin with shop verification", responseData)
+}
+
+// samePhone compares two phone numbers by their last ten digits, so
+// "+91 98765 43210" and "9876543210" match. A number with fewer than ten
+// digits never matches anything.
+func samePhone(a, b string) bool {
+	da, db := lastTenDigits(a), lastTenDigits(b)
+	return da != "" && da == db
+}
+
+func lastTenDigits(phone string) string {
+	digits := make([]rune, 0, len(phone))
+	for _, r := range phone {
+		if r >= '0' && r <= '9' {
+			digits = append(digits, r)
+		}
+	}
+	if len(digits) < 10 {
+		return ""
+	}
+	return string(digits[len(digits)-10:])
 }
 
 func (a *adminHandler) AdminSignUpVerify(ctx *gin.Context) {
@@ -279,7 +312,7 @@ func (c *adminHandler) setupTokenAndResponse(ctx *gin.Context, tokenUser token.U
 			message = msg
 		}
 	}
-	log.Printf("Final response data for userID: %s, userType: %s, responseData: %+v", userID, tokenUser, responseData)
+	log.Printf("Login response ready for userID: %s, userType: %s", userID, tokenUser)
 	response.SuccessResponse(ctx, http.StatusOK, message, responseData)
 }
 
@@ -2157,6 +2190,20 @@ func (h *adminHandler) UpdateShop(ctx *gin.Context) {
 	response.SuccessResponse(ctx, http.StatusOK, "Successfully updated shop", updatedData)
 }
 
+// sellerRestrictedShopKeys are the shop-update keys a seller may not set on
+// their own shop through the generic update (see repository UpdateShop for
+// the column each maps to). Staff can still set them.
+var sellerRestrictedShopKeys = map[string]bool{
+	"AdminID":           true,
+	"ShopStatus":        true,
+	"BankAccountNumber": true,
+	"BankIFSC":          true,
+	"PanNumber":         true,
+	"ITRDocuments":      true,
+	"Document_Type":     true,
+	"Document_Value":    true,
+}
+
 // UploadShopById godoc
 //
 //	@summary 	API for admin to update shop by ID
@@ -2188,6 +2235,35 @@ func (h *adminHandler) UploadShopById(ctx *gin.Context) {
 	if raw, ok := shopDetails["shop_type"]; ok {
 		if st, ok := raw.(string); !ok || !domain.ShopType(st).IsValid() {
 			response.ErrorResponse(ctx, http.StatusBadRequest, "invalid shop_type: must be retail, wholesale, or service", nil, nil)
+			return
+		}
+	}
+
+	// Staff may update any shop. A seller may update only their own shop,
+	// and only its profile fields: ownership, status, bank, PAN and
+	// documents each have their own OTP-checked flow.
+	caller, ok := h.resolveCaller(ctx)
+	if !ok {
+		return
+	}
+	if !caller.Role.IsPlatformStaff() {
+		shop, err := h.adminUseCase.GetShopByID(ctx, shopId)
+		if err != nil || shop.ID == "" {
+			response.ErrorResponse(ctx, http.StatusNotFound, "Shop not found", err, nil)
+			return
+		}
+		if shop.AdminID != caller.ID {
+			appErr := domain.ForbiddenError("You can only update your own shop")
+			response.ErrorResponse(ctx, appErr.StatusCode, appErr.Message, appErr, nil)
+			return
+		}
+		for key := range shopDetails {
+			if sellerRestrictedShopKeys[key] {
+				delete(shopDetails, key)
+			}
+		}
+		if len(shopDetails) == 0 {
+			response.SuccessResponse(ctx, http.StatusOK, "Nothing to update", map[string]interface{}{})
 			return
 		}
 	}
@@ -3531,38 +3607,24 @@ func (a *adminHandler) handleAppErr(ctx *gin.Context, fallbackMsg string, err er
 // boundary by itself; this closes that gap for a specific route group.
 //
 // GET/HEAD requests need at least "read"; every other method needs "write".
-// super_admin always passes. Seller/customer accounts (role == "", the
-// zero value) always pass too and are deliberately NOT part of this check —
-// role is a platform-user-only concept assigned by a super_admin via
-// CreateAdmin, never set on a self-registered seller/customer account, and
-// their access to their own resources is governed by ownership checks
-// elsewhere (AdminID == callerID), not by this permission matrix. Only apply
-// this middleware to route groups that are exclusively admin-portal
-// management surfaces — see the comments at each call site in
-// routes/admin.go for why a given group is safe to gate.
+// super_admin always passes. Seller/customer accounts (blank or "seller"
+// role) are refused: every group this middleware is applied to is an
+// admin-portal management surface that no seller or customer app calls (see
+// the comments at each call site in routes/admin.go). Their access to their
+// own resources is governed by ownership checks elsewhere (AdminID ==
+// callerID), on routes that do not use this middleware.
 func (a *adminHandler) RequirePermission(key domain.PermissionKey) gin.HandlerFunc {
 	return func(ctx *gin.Context) {
-		callerID := a.adminUseCase.DecodeTokenData(ctx.GetHeader("Authorization"))
-		if callerID == "" {
-			response.ErrorResponse(ctx, http.StatusUnauthorized, "Invalid or expired session", nil, nil)
-			ctx.Abort()
+		caller, ok := a.resolveCaller(ctx)
+		if !ok {
 			return
 		}
-		caller, err := a.adminUseCase.GetAdminByID(ctx, callerID)
-		if err != nil || caller.ID == "" {
-			response.ErrorResponse(ctx, http.StatusUnauthorized, "Invalid or expired session", err, nil)
-			ctx.Abort()
-			return
-		}
-		// Publish the caller so handlers on a permission-gated group can attribute
-		// an action to the admin who took it without re-decoding the token.
-		ctx.Set("adminId", callerID)
 
-		// Blank role means a seller/customer account (role is a
-		// platform-user-only concept, never assigned to those — see
-		// SaveAdmin's comment), which always bypasses RBAC entirely since
-		// it's out of scope for admin-portal permissions.
-		if caller.Role == "" || caller.Role == domain.AdminRoleSuperAdmin {
+		if !caller.Role.IsPlatformStaff() {
+			abortStaffOnly(ctx)
+			return
+		}
+		if caller.Role == domain.AdminRoleSuperAdmin {
 			ctx.Next()
 			return
 		}
@@ -3595,6 +3657,65 @@ func (a *adminHandler) RequirePermission(key domain.PermissionKey) gin.HandlerFu
 		}
 		ctx.Next()
 	}
+}
+
+// RequireStaff limits a route to Locazar platform staff (any non-blank,
+// non-seller role), without checking a specific permission. It is for
+// admin-portal-only routes that sit in the shared /api/admin tree next to
+// routes the seller apps use. Seller and customer accounts get 403.
+func (a *adminHandler) RequireStaff() gin.HandlerFunc {
+	return func(ctx *gin.Context) {
+		caller, ok := a.resolveCaller(ctx)
+		if !ok {
+			return
+		}
+		if !caller.Role.IsPlatformStaff() {
+			abortStaffOnly(ctx)
+			return
+		}
+		ctx.Next()
+	}
+}
+
+// RequireStaffForWrites lets reads (GET/HEAD/OPTIONS) through for every
+// authenticated account — the seller apps read the catalogue tree — and
+// limits every other method to platform staff.
+func (a *adminHandler) RequireStaffForWrites() gin.HandlerFunc {
+	staff := a.RequireStaff()
+	return func(ctx *gin.Context) {
+		switch ctx.Request.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+			ctx.Next()
+			return
+		}
+		staff(ctx)
+	}
+}
+
+// resolveCaller loads the admin account behind the request's token. On
+// failure it writes a 401 and aborts, and returns ok == false. On success it
+// publishes the caller id as "adminId" so handlers can attribute actions.
+func (a *adminHandler) resolveCaller(ctx *gin.Context) (domain.Admin, bool) {
+	callerID := a.adminUseCase.DecodeTokenData(ctx.GetHeader("Authorization"))
+	if callerID == "" {
+		response.ErrorResponse(ctx, http.StatusUnauthorized, "Invalid or expired session", nil, nil)
+		ctx.Abort()
+		return domain.Admin{}, false
+	}
+	caller, err := a.adminUseCase.GetAdminByID(ctx, callerID)
+	if err != nil || caller.ID == "" {
+		response.ErrorResponse(ctx, http.StatusUnauthorized, "Invalid or expired session", err, nil)
+		ctx.Abort()
+		return domain.Admin{}, false
+	}
+	ctx.Set("adminId", callerID)
+	return caller, true
+}
+
+func abortStaffOnly(ctx *gin.Context) {
+	appErr := domain.ForbiddenError("This action is only for Locazar staff")
+	response.ErrorResponse(ctx, appErr.StatusCode, appErr.Message, appErr, nil)
+	ctx.Abort()
 }
 
 // CreateShopReferral godoc
