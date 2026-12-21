@@ -333,7 +333,12 @@ func (h *BookingSellerHandler) BulkStatus(c *gin.Context) {
 		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to load bulk orders", err, nil)
 		return
 	}
-	response.SuccessResponse(c, http.StatusOK, "Bulk orders", gin.H{"enabled": on})
+	// "enabled" is the per-service switch (unchanged); "products" says some
+	// product of the shop takes bulk orders.
+	response.SuccessResponse(c, http.StatusOK, "Bulk orders", gin.H{
+		"enabled":  on,
+		"products": h.access.ProductBulkAny(c.Request.Context(), shopID),
+	})
 }
 
 // GetBulk returns one service's bulk order setup.

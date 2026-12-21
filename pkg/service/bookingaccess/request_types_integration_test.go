@@ -530,6 +530,9 @@ func TestIntegration_ProductBulk(t *testing.T) {
 	if _, err := s.ProductBulk(ctx, "shop_a", "nope"); !errors.Is(err, ErrProductNotOwned) {
 		t.Fatalf("want ErrProductNotOwned, got %v", err)
 	}
+	if !s.ProductBulkAny(ctx, "shop_a") || s.ProductBulkAny(ctx, "shop_b") {
+		t.Fatal("ProductBulkAny wrong")
+	}
 	got, err := s.ProductBulkEnabled(ctx, []string{"p1", "p2", "p3"})
 	if err != nil || len(got) != 1 || got[0] != "p1" {
 		t.Fatalf("enabled = %v %v", got, err)

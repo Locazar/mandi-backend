@@ -565,3 +565,15 @@ func (s *Store) ProductBulkEnabled(ctx context.Context, ids []string) ([]string,
 		ids).Scan(&out).Error
 	return out, err
 }
+
+// ProductBulkAny reports whether any existing product of the shop has bulk
+// orders on. False (not an error) if the table is not there yet, so an old
+// database never breaks the status call.
+func (s *Store) ProductBulkAny(ctx context.Context, shopID string) bool {
+	var n int64
+	err := s.db.WithContext(ctx).Raw(`
+		SELECT COUNT(*) FROM product_bulk_orders b
+		  JOIN product_items p ON p.id = b.product_item_id AND p.shop_id = b.shop_id
+		 WHERE b.shop_id = ? AND b.enabled`, shopID).Scan(&n).Error
+	return err == nil && n > 0
+}
