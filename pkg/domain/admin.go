@@ -421,7 +421,7 @@ func DefaultGlobalAppConfig() GlobalAppConfig {
 	}
 	cfg.FeatureFlags.ShowProductItemOffers = false
 	cfg.FeatureFlags.ShowOfferBadgesOnProducts = false
-	cfg.Social.Instagram = "https://www.instagram.com/locazar_official"
+	cfg.Social.Instagram = "https://www.instagram.com/locazar_official/"
 	cfg.Social.Facebook = "https://www.facebook.com/profile.php?id=61586142238127"
 	cfg.Social.SupportEmail = "support@locazar.co.in"
 	cfg.Social.PrivacyPolicy = "https://locazar.co.in/privacy-policy"

@@ -29,6 +29,39 @@ var (
 
 const maxAttempts = 5
 
+// Kinds of shop QR. Each shop has at most one live QR of each kind.
+const (
+	KindBooking = "booking" // the shop's booking page
+	KindShop    = "shop"    // the shop's public page
+	KindWalkIn  = "walkin"  // the walk-in check-in page
+)
+
+// ValidKind reports whether k is a known kind.
+func ValidKind(k string) bool {
+	return k == KindBooking || k == KindShop || k == KindWalkIn
+}
+
+func kindTitle(kind string) string {
+	switch kind {
+	case KindShop:
+		return "Shop QR"
+	case KindWalkIn:
+		return "Walk-in QR"
+	}
+	return "Appointment QR"
+}
+
+// targetFor is where a phone camera lands for the kind.
+func targetFor(kind string, l shoplink.Link) string {
+	switch kind {
+	case KindShop:
+		return l.URL
+	case KindWalkIn:
+		return strings.TrimRight(l.URL, "/") + "/walk-in"
+	}
+	return l.BookingURL
+}
+
 // QR is the seller-facing view of a shop's appointment QR.
 type QR struct {
 	Code     string
@@ -41,6 +74,7 @@ type Resolved struct {
 	ShopID   string `json:"shop_id"`
 	ShopName string `json:"shop_name"`
 	Slug     string `json:"slug,omitempty"`
+	Kind     string `json:"kind,omitempty"`
 }
 
 type Store struct {
@@ -54,6 +88,14 @@ func New(db *gorm.DB) *Store { return &Store{db: db, links: shoplink.New(db)} }
 // Race-safe: the partial unique index on (shop_id) plus ON CONFLICT DO NOTHING
 // means concurrent callers all end up reading the same row.
 func (s *Store) GetOrCreate(ctx context.Context, shopID string) (QR, error) {
+	return s.GetOrCreateKind(ctx, shopID, KindBooking)
+}
+
+// GetOrCreateKind is GetOrCreate for one kind of QR.
+func (s *Store) GetOrCreateKind(ctx context.Context, shopID, kind string) (QR, error) {
+	if !ValidKind(kind) {
+		return QR{}, fmt.Errorf("unknown qr kind %q", kind)
+	}
 	link, err := s.links.ForShop(ctx, shopID)
 	if err != nil {
 		return QR{}, err
@@ -66,16 +108,17 @@ func (s *Store) GetOrCreate(ctx context.Context, shopID string) (QR, error) {
 	}
 
 	for i := 0; i < maxAttempts; i++ {
-		row, found, err := s.byShop(ctx, shopID)
+		row, found, err := s.byShop(ctx, shopID, kind)
 		if err != nil {
 			return QR{}, err
 		}
 		if found {
 			// Keep the destination current if the shop's address changed.
-			if row.TargetURL != link.BookingURL {
+			target := targetFor(kind, link)
+			if row.TargetURL != target {
 				if err := s.db.WithContext(ctx).Model(&domain.QRCode{}).
 					Where("id = ? AND deleted_at IS NULL", row.ID).
-					Updates(map[string]interface{}{"target_url": link.BookingURL, "updated_at": time.Now()}).Error; err != nil {
+					Updates(map[string]interface{}{"target_url": target, "updated_at": time.Now()}).Error; err != nil {
 					return QR{}, fmt.Errorf("refresh appointment qr target: %w", err)
 				}
 			}
@@ -86,9 +129,9 @@ func (s *Store) GetOrCreate(ctx context.Context, shopID string) (QR, error) {
 		if err != nil {
 			return QR{}, err
 		}
-		title := "Appointment QR"
+		title := kindTitle(kind)
 		if name != "" {
-			title = "Appointment QR - " + name
+			title = title + " - " + name
 		}
 		if len(title) > 150 {
 			title = title[:150]
@@ -98,16 +141,17 @@ func (s *Store) GetOrCreate(ctx context.Context, shopID string) (QR, error) {
 			ID:        domain.NewID(domain.PrefixQRCode),
 			ShortCode: code,
 			Title:     title,
-			TargetURL: link.BookingURL,
+			TargetURL: targetFor(kind, link),
 			IsActive:  true,
 			ShopID:    &sid,
+			Kind:      kind,
 		}
 		// Conflict on the one-per-shop index is expected under a race: do
 		// nothing and re-read. A short_code collision (vanishingly rare)
 		// surfaces as an error; retry with a fresh code.
 		err = s.db.WithContext(ctx).Omit("ShortURL", "QRImageURL").
 			Clauses(clause.OnConflict{
-				Columns:     []clause.Column{{Name: "shop_id"}},
+				Columns:     []clause.Column{{Name: "shop_id"}, {Name: "kind"}},
 				TargetWhere: clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: "shop_id IS NOT NULL AND deleted_at IS NULL"}}},
 				DoNothing:   true,
 			}).Create(&qr).Error
@@ -118,10 +162,10 @@ func (s *Store) GetOrCreate(ctx context.Context, shopID string) (QR, error) {
 	return QR{}, errors.New("could not create appointment qr")
 }
 
-func (s *Store) byShop(ctx context.Context, shopID string) (domain.QRCode, bool, error) {
+func (s *Store) byShop(ctx context.Context, shopID, kind string) (domain.QRCode, bool, error) {
 	var rows []domain.QRCode
 	if err := s.db.WithContext(ctx).
-		Where("shop_id = ? AND deleted_at IS NULL", shopID).Limit(1).Find(&rows).Error; err != nil {
+		Where("shop_id = ? AND kind = ? AND deleted_at IS NULL", shopID, kind).Limit(1).Find(&rows).Error; err != nil {
 		return domain.QRCode{}, false, err
 	}
 	if len(rows) == 0 {
@@ -134,6 +178,7 @@ type lookupRow struct {
 	ShopID    string
 	ShopName  string
 	TargetURL string
+	Kind      string
 	IsActive  bool
 	ExpiresAt *time.Time
 }
@@ -147,7 +192,7 @@ func (s *Store) Lookup(ctx context.Context, code string) (Resolved, error) {
 	var rows []lookupRow
 	if err := s.db.WithContext(ctx).Raw(
 		`SELECT q.shop_id AS shop_id, COALESCE(s.shop_name,'') AS shop_name,
-		        q.target_url AS target_url, q.is_active AS is_active, q.expires_at AS expires_at
+		        q.target_url AS target_url, q.kind AS kind, q.is_active AS is_active, q.expires_at AS expires_at
 		   FROM qr_codes q JOIN shop_details s ON s.id = q.shop_id
 		  WHERE q.short_code = ? AND q.shop_id IS NOT NULL AND q.deleted_at IS NULL
 		  LIMIT 1`, code,
@@ -161,7 +206,7 @@ func (s *Store) Lookup(ctx context.Context, code string) (Resolved, error) {
 	if !r.IsActive || (r.ExpiresAt != nil && time.Now().After(*r.ExpiresAt)) {
 		return Resolved{}, ErrNotFound
 	}
-	return Resolved{ShopID: r.ShopID, ShopName: r.ShopName, Slug: slugFromTarget(r.TargetURL)}, nil
+	return Resolved{ShopID: r.ShopID, ShopName: r.ShopName, Slug: slugFromTarget(r.TargetURL), Kind: r.Kind}, nil
 }
 
 // slugFromTarget extracts <slug> from ".../shop/<slug>/book" ("" otherwise).
@@ -170,7 +215,8 @@ func slugFromTarget(target string) string {
 	if i < 0 {
 		return ""
 	}
-	rest := strings.TrimSuffix(strings.TrimSpace(target[i+len("/shop/"):]), "/book")
+	rest := strings.TrimSpace(target[i+len("/shop/"):])
+	rest = strings.TrimSuffix(strings.TrimSuffix(rest, "/book"), "/walk-in")
 	if rest == "" || strings.ContainsAny(rest, "/?#") {
 		return ""
 	}

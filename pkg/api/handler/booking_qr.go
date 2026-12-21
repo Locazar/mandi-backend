@@ -65,6 +65,41 @@ func (h *BookingSellerHandler) GetBookingQR(c *gin.Context) {
 	})
 }
 
+// GetShopQR returns (creating on first use) one of the seller's mapped QR
+// codes. ?kind= is booking, shop or walkin (default shop). Not tied to
+// appointments: any shop can have a shop QR.
+func (h *BookingSellerHandler) GetShopQR(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok {
+		return
+	}
+	kind := strings.TrimSpace(c.DefaultQuery("kind", bookingqr.KindShop))
+	if !bookingqr.ValidKind(kind) {
+		response.ErrorResponse(c, http.StatusBadRequest, "Unknown QR kind", nil, nil)
+		return
+	}
+	if h.qr == nil {
+		response.ErrorResponse(c, http.StatusServiceUnavailable, "QR is not available", nil, nil)
+		return
+	}
+	qr, err := h.qr.GetOrCreateKind(c.Request.Context(), shopID, kind)
+	if err != nil {
+		if errors.Is(err, shoplink.ErrNoShop) {
+			response.ErrorResponse(c, http.StatusNotFound, "No shop found for this seller", err, nil)
+			return
+		}
+		response.ErrorResponse(c, http.StatusInternalServerError, "Could not prepare the QR", err, nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "shop qr", gin.H{
+		"code":      qr.Code,
+		"short_url": bookingQRShortURL(h.qrRedirectBase, qr.Code),
+		"shop_id":   qr.ShopID,
+		"shop_name": qr.ShopName,
+		"kind":      kind,
+	})
+}
+
 // ResolveBookingQR maps a scanned short code to its shop (public, no auth).
 func (h *BookingPublicHandler) ResolveBookingQR(c *gin.Context) {
 	if h.qr == nil {

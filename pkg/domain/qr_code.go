@@ -18,7 +18,9 @@ type QRCode struct {
 	CreatedBy     string     `json:"created_by,omitempty" gorm:"type:varchar(32)"`
 	// ShopID is set only for a shop's appointment QR (one live row per shop,
 	// enforced by uidx_qr_codes_shop_id); nil for ordinary admin QR codes.
-	ShopID    *string    `json:"shop_id,omitempty" gorm:"type:varchar(32)"`
+	ShopID *string `json:"shop_id,omitempty" gorm:"type:varchar(32)"`
+	// Kind says which page a shop QR opens: booking, shop or walkin.
+	Kind      string     `json:"kind,omitempty" gorm:"type:varchar(16);not null;default:''"`
 	CreatedAt time.Time  `json:"created_at" gorm:"autoCreateTime"`
 	UpdatedAt time.Time  `json:"updated_at" gorm:"autoUpdateTime"`
 	DeletedAt *time.Time `json:"-" gorm:"index"`

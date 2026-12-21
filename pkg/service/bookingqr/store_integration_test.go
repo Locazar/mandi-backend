@@ -29,7 +29,8 @@ func TestIntegration_GetOrCreateAndLookup(t *testing.T) {
 		`CREATE TABLE qr_codes (id VARCHAR(32) PRIMARY KEY, short_code VARCHAR(16) NOT NULL, title VARCHAR(150) NOT NULL DEFAULT '', target_url TEXT NOT NULL, is_active BOOLEAN NOT NULL DEFAULT TRUE, expires_at TIMESTAMPTZ, scan_count BIGINT NOT NULL DEFAULT 0, last_scanned_at TIMESTAMPTZ, created_by VARCHAR(32), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), deleted_at TIMESTAMPTZ)`,
 		`CREATE UNIQUE INDEX uidx_qr_codes_short_code ON qr_codes (short_code) WHERE deleted_at IS NULL`,
 		`ALTER TABLE qr_codes ADD COLUMN IF NOT EXISTS shop_id VARCHAR(32) NULL`,
-		`CREATE UNIQUE INDEX IF NOT EXISTS uidx_qr_codes_shop_id ON qr_codes (shop_id) WHERE shop_id IS NOT NULL AND deleted_at IS NULL`,
+		`ALTER TABLE qr_codes ADD COLUMN IF NOT EXISTS kind VARCHAR(16) NOT NULL DEFAULT ''`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS uidx_qr_codes_shop_kind ON qr_codes (shop_id, kind) WHERE shop_id IS NOT NULL AND deleted_at IS NULL`,
 		`INSERT INTO shop_details (id, shop_name, city, shop_status) VALUES ('shp_1','Sharma Store','Jaipur','active')`,
 	} {
 		if err := db.Exec(q).Error; err != nil {
@@ -63,6 +64,26 @@ func TestIntegration_GetOrCreateAndLookup(t *testing.T) {
 	db.Raw(`SELECT COUNT(*) FROM qr_codes WHERE shop_id='shp_1'`).Scan(&n)
 	if n != 1 {
 		t.Fatalf("want 1 row, got %d", n)
+	}
+
+	// The other kinds get their own codes, all resolving to the same shop.
+	for _, k := range []string{KindShop, KindWalkIn} {
+		a, err := s.GetOrCreateKind(ctx, "shp_1", k)
+		if err != nil || a.Code == "" || a.Code == codes[0] {
+			t.Fatalf("%s: %+v %v", k, a, err)
+		}
+		b, _ := s.GetOrCreateKind(ctx, "shp_1", k)
+		if b.Code != a.Code {
+			t.Fatalf("%s not stable", k)
+		}
+		r, err := s.Lookup(ctx, a.Code)
+		if err != nil || r.ShopID != "shp_1" || r.Kind != k {
+			t.Fatalf("%s lookup: %+v %v", k, r, err)
+		}
+	}
+	db.Raw(`SELECT COUNT(*) FROM qr_codes WHERE shop_id='shp_1'`).Scan(&n)
+	if n != 3 {
+		t.Fatalf("want 3 rows (one per kind), got %d", n)
 	}
 
 	res, err := s.Lookup(ctx, codes[0])
