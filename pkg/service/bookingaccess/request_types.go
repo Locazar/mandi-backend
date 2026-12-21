@@ -512,3 +512,56 @@ func (s *Store) BulkEnabledAny(ctx context.Context, shopID string) (bool, error)
 		SELECT COUNT(*) FROM booking_bulk_services WHERE shop_id = ? AND enabled`, shopID).Scan(&n).Error
 	return n > 0, err
 }
+
+// ErrProductNotOwned: the product does not exist or belongs to another shop.
+var ErrProductNotOwned = errors.New("product not found for this shop")
+
+// ProductBulk reports whether bulk orders are on for a product of the shop.
+func (s *Store) ProductBulk(ctx context.Context, shopID, productItemID string) (bool, error) {
+	if err := s.ownsProduct(ctx, shopID, productItemID); err != nil {
+		return false, err
+	}
+	var n int64
+	err := s.db.WithContext(ctx).Raw(
+		`SELECT COUNT(*) FROM product_bulk_orders WHERE product_item_id = ? AND shop_id = ? AND enabled`,
+		productItemID, shopID).Scan(&n).Error
+	return n > 0, err
+}
+
+// SetProductBulk switches bulk orders on or off for a product of the shop.
+func (s *Store) SetProductBulk(ctx context.Context, shopID, productItemID string, on bool) error {
+	if err := s.ownsProduct(ctx, shopID, productItemID); err != nil {
+		return err
+	}
+	return s.db.WithContext(ctx).Exec(
+		`INSERT INTO product_bulk_orders (product_item_id, shop_id, enabled, updated_at)
+		 VALUES (?, ?, ?, NOW())
+		 ON CONFLICT (product_item_id) DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = NOW()`,
+		productItemID, shopID, on).Error
+}
+
+func (s *Store) ownsProduct(ctx context.Context, shopID, productItemID string) error {
+	var n int64
+	if err := s.db.WithContext(ctx).Raw(
+		`SELECT COUNT(*) FROM product_items WHERE id = ? AND shop_id = ?`,
+		productItemID, shopID).Scan(&n).Error; err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrProductNotOwned
+	}
+	return nil
+}
+
+// ProductBulkEnabled returns, of the given product ids, those with bulk
+// orders on. Public: it exposes nothing but "this product takes bulk orders".
+func (s *Store) ProductBulkEnabled(ctx context.Context, ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return []string{}, nil
+	}
+	out := []string{}
+	err := s.db.WithContext(ctx).Raw(
+		`SELECT product_item_id FROM product_bulk_orders WHERE enabled AND product_item_id IN ?`,
+		ids).Scan(&out).Error
+	return out, err
+}

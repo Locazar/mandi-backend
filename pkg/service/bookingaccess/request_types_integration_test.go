@@ -486,3 +486,55 @@ func TestIntegration_BulkServices(t *testing.T) {
 		t.Fatalf("plumbing should be on: %+v", b)
 	}
 }
+
+func TestIntegration_ProductBulk(t *testing.T) {
+	s := requestTypesDB(t)
+	ctx := context.Background()
+	for _, q := range []string{
+		`DROP TABLE IF EXISTS product_items, product_bulk_orders`,
+		`CREATE TABLE product_items (id varchar(32) primary key, shop_id varchar(32))`,
+		`INSERT INTO product_items VALUES ('p1','shop_a'), ('p2','shop_a'), ('p3','shop_b')`,
+	} {
+		if err := s.db.Exec(q).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	up, err := os.ReadFile("../../db/migrations/000099_product_bulk_orders.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ { // idempotent
+		if err := s.db.Exec(string(up)).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if on, err := s.ProductBulk(ctx, "shop_a", "p1"); err != nil || on {
+		t.Fatalf("default should be off: %v %v", on, err)
+	}
+	if err := s.SetProductBulk(ctx, "shop_a", "p1", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetProductBulk(ctx, "shop_a", "p2", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetProductBulk(ctx, "shop_a", "p2", false); err != nil {
+		t.Fatal(err)
+	}
+	if on, _ := s.ProductBulk(ctx, "shop_a", "p1"); !on {
+		t.Fatal("p1 should be on")
+	}
+	// Another shop's product, or an unknown one, is refused.
+	if err := s.SetProductBulk(ctx, "shop_a", "p3", true); !errors.Is(err, ErrProductNotOwned) {
+		t.Fatalf("want ErrProductNotOwned, got %v", err)
+	}
+	if _, err := s.ProductBulk(ctx, "shop_a", "nope"); !errors.Is(err, ErrProductNotOwned) {
+		t.Fatalf("want ErrProductNotOwned, got %v", err)
+	}
+	got, err := s.ProductBulkEnabled(ctx, []string{"p1", "p2", "p3"})
+	if err != nil || len(got) != 1 || got[0] != "p1" {
+		t.Fatalf("enabled = %v %v", got, err)
+	}
+	if got, _ := s.ProductBulkEnabled(ctx, nil); len(got) != 0 {
+		t.Fatal("empty in, empty out")
+	}
+}

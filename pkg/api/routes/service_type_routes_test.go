@@ -41,6 +41,9 @@ func TestServiceTypeRoutes_NoGinConflict(t *testing.T) {
 		"POST /api/seller/service-types/:sub_category_id",
 		"DELETE /api/seller/service-types/:sub_category_id",
 		"GET /api/seller/service-attributes",
+		"GET /api/seller/product-bulk/:product_item_id",
+		"PUT /api/seller/product-bulk/:product_item_id",
+		"GET /api/product-bulk",
 		"PUT /api/seller/service-attributes/:sub_category_id",
 		"GET /api/seller/sub-categories/:sub_category_id/attributes",
 		"POST /api/seller/booking/services", // the old route is still there

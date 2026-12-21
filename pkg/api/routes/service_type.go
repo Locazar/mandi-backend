@@ -23,4 +23,12 @@ func ServiceTypeRoutes(api *gin.RouterGroup, mw middleware.Middleware, h *handle
 		attrs.GET("", h.MyAttributes)
 		attrs.PUT("/:sub_category_id", h.SaveMyAttributes)
 	}
+	// Bulk orders per product (services keep their per-service switch under
+	// /seller/booking/bulk). Own prefixes, so nothing here can collide.
+	pb := api.Group("/seller/product-bulk", mw.AuthenticateAdmin())
+	{
+		pb.GET("/:product_item_id", h.ProductBulk)
+		pb.PUT("/:product_item_id", h.SetProductBulk)
+	}
+	api.GET("/product-bulk", h.PublicProductBulk)
 }

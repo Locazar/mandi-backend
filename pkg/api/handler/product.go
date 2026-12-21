@@ -813,14 +813,14 @@ func (p *ProductHandler) SaveProductItem(ctx *gin.Context) {
 		Highlights:        highlights,
 	}
 
-	err := p.productUseCase.SaveProductItem(ctx, productItem, adminID, shopID)
+	newItemID, err := p.productUseCase.SaveProductItem(ctx, productItem, adminID, shopID)
 
 	if err != nil {
 		errResponse(ctx, "Failed to add product item", err)
 		return
 	}
 
-	response.SuccessResponse(ctx, http.StatusCreated, "Successfully product item added", nil)
+	response.SuccessResponse(ctx, http.StatusCreated, "Successfully product item added", gin.H{"id": newItemID})
 
 	// if err := ctx.ShouldBindJSON(&body); err != nil {
 	// 	response.ErrorResponse(ctx, http.StatusBadRequest, "invalid request body", err, nil)

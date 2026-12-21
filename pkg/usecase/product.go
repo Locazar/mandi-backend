@@ -323,23 +323,23 @@ func (c *productUseCase) SaveProduct(ctx context.Context, product request.Produc
 }
 
 // for add new productItem for a specific product
-func (c *productUseCase) SaveProductItem(ctx context.Context, productItem request.ProductItem, adminID string, shopID string) error {
+func (c *productUseCase) SaveProductItem(ctx context.Context, productItem request.ProductItem, adminID string, shopID string) (string, error) {
 	admin, err := c.adminRepo.GetAdminByID(ctx, adminID)
 	if err != nil {
-		return utils.PrependMessageToError(err, "failed to load seller for product limit check")
+		return "", utils.PrependMessageToError(err, "failed to load seller for product limit check")
 	}
 
 	existingCount, err := c.productRepo.CountProductItemsByShopID(ctx, shopID)
 	if err != nil {
-		return utils.PrependMessageToError(err, "failed to count existing product items for shop")
+		return "", utils.PrependMessageToError(err, "failed to count existing product items for shop")
 	}
 	if existingCount >= int64(admin.ProductLimit) {
-		return ErrProductLimitExceeded
+		return "", ErrProductLimitExceeded
 	}
 
-	_, err = c.productRepo.SaveProductItem(ctx, productItem, adminID, shopID)
+	newID, err := c.productRepo.SaveProductItem(ctx, productItem, adminID, shopID)
 	if err != nil {
-		return utils.PrependMessageToError(err, "failed to save product item")
+		return "", utils.PrependMessageToError(err, "failed to save product item")
 	}
 
 	// Product saved — as a separate, best-effort follow-up, notify the shop's
@@ -359,7 +359,7 @@ func (c *productUseCase) SaveProductItem(ctx context.Context, productItem reques
 			)
 		}()
 	}
-	return nil
+	return newID, nil
 }
 
 func (c *productUseCase) UpdateProductItem(ctx context.Context, productItemID string, productItem request.ProductItem) error {

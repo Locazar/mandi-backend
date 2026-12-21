@@ -330,3 +330,69 @@ func (h *ServiceTypeHandler) Remove(c *gin.Context) {
 		wicErr(c, http.StatusInternalServerError, "INTERNAL", "Could not remove the service. Please try again.")
 	}
 }
+
+// ProductBulk returns whether bulk orders are on for one of the seller's products.
+func (h *ServiceTypeHandler) ProductBulk(c *gin.Context) {
+	shop, ok := h.sellerShop(c)
+	if !ok {
+		return
+	}
+	on, err := h.access.ProductBulk(c.Request.Context(), shop, c.Param("product_item_id"))
+	if err != nil {
+		h.productBulkError(c, err)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "Product bulk orders", gin.H{"enabled": on})
+}
+
+// SetProductBulk switches bulk orders on or off for one of the seller's products.
+func (h *ServiceTypeHandler) SetProductBulk(c *gin.Context) {
+	shop, ok := h.sellerShop(c)
+	if !ok {
+		return
+	}
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || body.Enabled == nil {
+		response.ErrorResponse(c, http.StatusBadRequest, "enabled (true or false) is required", err, nil)
+		return
+	}
+	if err := h.access.SetProductBulk(c.Request.Context(), shop, c.Param("product_item_id"), *body.Enabled); err != nil {
+		h.productBulkError(c, err)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "Product bulk orders saved", gin.H{"enabled": *body.Enabled})
+}
+
+func (h *ServiceTypeHandler) productBulkError(c *gin.Context, err error) {
+	if errors.Is(err, bookingaccess.ErrProductNotOwned) {
+		response.ErrorResponse(c, http.StatusNotFound, "Product not found", err, nil)
+		return
+	}
+	response.ErrorResponse(c, http.StatusInternalServerError, "Could not load bulk orders", err, nil)
+}
+
+// PublicProductBulk answers, for ?ids=a,b,c, which of those products take bulk
+// orders. No sign-in: customers see it on the shop and product pages.
+func (h *ServiceTypeHandler) PublicProductBulk(c *gin.Context) {
+	seen := map[string]bool{}
+	ids := []string{}
+	for _, p := range strings.Split(c.Query("ids"), ",") {
+		p = strings.TrimSpace(p)
+		if p == "" || len(p) > 32 || seen[p] {
+			continue
+		}
+		seen[p] = true
+		ids = append(ids, p)
+		if len(ids) >= 100 {
+			break
+		}
+	}
+	out, err := h.access.ProductBulkEnabled(c.Request.Context(), ids)
+	if err != nil {
+		response.ErrorResponse(c, http.StatusInternalServerError, "Could not load bulk orders", err, nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "Bulk order products", gin.H{"product_item_ids": out})
+}
