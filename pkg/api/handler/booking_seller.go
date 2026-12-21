@@ -16,6 +16,7 @@ import (
 	"github.com/rohit221990/mandi-backend/pkg/service/accountdeletion"
 	"github.com/rohit221990/mandi-backend/pkg/service/bookingaccess"
 	"github.com/rohit221990/mandi-backend/pkg/service/bookingphotos"
+	"github.com/rohit221990/mandi-backend/pkg/service/bookingqr"
 	"github.com/rohit221990/mandi-backend/pkg/service/cloud"
 	"github.com/rohit221990/mandi-backend/pkg/service/servicerequest"
 	"github.com/rohit221990/mandi-backend/pkg/service/shopfeatures"
@@ -44,6 +45,9 @@ type BookingSellerHandler struct {
 	notifier        interfaces.NotificationUseCase
 	// shopLinks builds the shop's public share link. Set with WithShopLinks.
 	shopLinks *shoplink.Store
+	// qr is the shop's appointment QR. Set with WithBookingQR.
+	qr             *bookingqr.Store
+	qrRedirectBase string
 	// accounts deletes the seller's account. Set with WithAccountDeletion.
 	accounts *accountdeletion.Store
 }

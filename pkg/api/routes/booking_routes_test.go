@@ -60,6 +60,8 @@ func TestBookingRoutes_NoGinConflict(t *testing.T) {
 		"POST /api/booking/public/b/:code/proposal/decline": false,
 		"GET /api/booking/shops/:shop_id/staff":             false,
 		"GET /api/seller/booking/access":                    false,
+		"GET /api/seller/booking/qr":                        false,
+		"GET /api/booking/public/qr/:code":                  false,
 		"GET /api/seller/booking/types":                     false,
 		"PUT /api/seller/booking/default-type":              false,
 	}

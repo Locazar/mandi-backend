@@ -11,6 +11,7 @@ import (
 	"github.com/rohit221990/mandi-backend/pkg/api/handler/response"
 	"github.com/rohit221990/mandi-backend/pkg/domain"
 	"github.com/rohit221990/mandi-backend/pkg/service/bookingphotos"
+	"github.com/rohit221990/mandi-backend/pkg/service/bookingqr"
 	"github.com/rohit221990/mandi-backend/pkg/service/cloud"
 	"github.com/rohit221990/mandi-backend/pkg/service/servicerequest"
 	"github.com/rohit221990/mandi-backend/pkg/service/servicetypes"
@@ -40,6 +41,8 @@ type BookingPublicHandler struct {
 	// serviceRequests are customers' booking requests (set with
 	// WithServiceRequests; nil = not wired, endpoints answer 503).
 	serviceRequests *servicerequest.Store
+	// qr resolves a scanned appointment-QR code to its shop (WithBookingQR).
+	qr *bookingqr.Store
 }
 
 func NewBookingPublicHandler(

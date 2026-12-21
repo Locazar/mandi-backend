@@ -29,6 +29,7 @@ import (
 	"github.com/rohit221990/mandi-backend/pkg/service/otp"
 	"github.com/rohit221990/mandi-backend/pkg/service/servicerequest"
 	"github.com/rohit221990/mandi-backend/pkg/service/servicetypes"
+	"github.com/rohit221990/mandi-backend/pkg/service/bookingqr"
 	"github.com/rohit221990/mandi-backend/pkg/service/shoplink"
 	"github.com/rohit221990/mandi-backend/pkg/service/sms"
 	"github.com/rohit221990/mandi-backend/pkg/service/tablebooking"
@@ -216,8 +217,8 @@ func InitializeApi(cfg config.Config) (*http.ServerHTTP, error) {
 	bookingAdminUseCase := usecase.NewBookingAdminUseCase(bookingServiceRepository, bookingRepository)
 	bookingUseCase := usecase.NewBookingUseCase(bookingRepository, bookingServiceRepository, bookingConfigUseCase, notificationUseCase)
 	serviceRequestStore := servicerequest.New(gormDB)
-	bookingPublicHandler := handler.NewBookingPublicHandler(bookingUseCase, bookingConfigUseCase, bookingAdminUseCase, cfg.AdminAuthKey, notificationUseCase, cloudService, bookingPhotoStore).WithServiceRequests(serviceRequestStore)
-	bookingSellerHandler := handler.NewBookingSellerHandler(bookingAdminUseCase, bookingConfigUseCase, bookingUseCase, cfg.AdminAuthKey, cloudService, bookingAccessStore, bookingPhotoStore).WithServiceRequests(serviceRequestStore, notificationUseCase).WithShopLinks(shoplink.New(gormDB)).WithAccountDeletion(accountDeletionStore)
+	bookingPublicHandler := handler.NewBookingPublicHandler(bookingUseCase, bookingConfigUseCase, bookingAdminUseCase, cfg.AdminAuthKey, notificationUseCase, cloudService, bookingPhotoStore).WithServiceRequests(serviceRequestStore).WithBookingQR(bookingqr.New(gormDB))
+	bookingSellerHandler := handler.NewBookingSellerHandler(bookingAdminUseCase, bookingConfigUseCase, bookingUseCase, cfg.AdminAuthKey, cloudService, bookingAccessStore, bookingPhotoStore).WithServiceRequests(serviceRequestStore, notificationUseCase).WithShopLinks(shoplink.New(gormDB)).WithBookingQR(bookingqr.New(gormDB), cfg.QRRedirectBaseURL).WithAccountDeletion(accountDeletionStore)
 	bookingPlatformAdminHandler := handler.NewBookingPlatformAdminHandler(bookingConfigUseCase, bookingAccessStore, notificationUseCase).WithServiceRequests(serviceRequestStore, bookingAdminUseCase)
 	tableBookingService := tablebooking.New(gormDB)
 	tableBookingHandler := handler.NewTableBookingHandler(tableBookingService, bookingAdminUseCase)

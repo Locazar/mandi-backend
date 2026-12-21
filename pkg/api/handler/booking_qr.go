@@ -1,0 +1,84 @@
+package handler
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+	"github.com/rohit221990/mandi-backend/pkg/api/handler/response"
+	"github.com/rohit221990/mandi-backend/pkg/service/bookingqr"
+	"github.com/rohit221990/mandi-backend/pkg/service/shoplink"
+)
+
+// bookingQRShortURL builds the branded short link with the same precedence as
+// QRCodeHandler.redirectBase: override, else the compiled-in default.
+func bookingQRShortURL(override, code string) string {
+	base := strings.TrimRight(strings.TrimSpace(override), "/")
+	if base == "" {
+		base = strings.TrimRight(strings.TrimSpace(defaultQRRedirectBase), "/")
+	}
+	if base == "" {
+		base = "https://locazar.com/r"
+	}
+	return base + "/" + code
+}
+
+// WithBookingQR wires the appointment-QR store and the branded short-link
+// origin (QR_REDIRECT_BASE_URL; blank = compiled-in default).
+func (h *BookingSellerHandler) WithBookingQR(s *bookingqr.Store, redirectBase string) *BookingSellerHandler {
+	h.qr = s
+	h.qrRedirectBase = redirectBase
+	return h
+}
+
+// WithBookingQR wires the public code -> shop lookup.
+func (h *BookingPublicHandler) WithBookingQR(s *bookingqr.Store) *BookingPublicHandler {
+	h.qr = s
+	return h
+}
+
+// GetBookingQR returns (creating on first use) the seller's appointment QR.
+func (h *BookingSellerHandler) GetBookingQR(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok {
+		return
+	}
+	if h.qr == nil {
+		response.ErrorResponse(c, http.StatusServiceUnavailable, "Appointment QR is not available", nil, nil)
+		return
+	}
+	qr, err := h.qr.GetOrCreate(c.Request.Context(), shopID)
+	if err != nil {
+		if errors.Is(err, shoplink.ErrNoShop) {
+			response.ErrorResponse(c, http.StatusNotFound, "No shop found for this seller", err, nil)
+			return
+		}
+		response.ErrorResponse(c, http.StatusInternalServerError, "Could not prepare the appointment QR", err, nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "appointment qr", gin.H{
+		"code":      qr.Code,
+		"short_url": bookingQRShortURL(h.qrRedirectBase, qr.Code),
+		"shop_id":   qr.ShopID,
+		"shop_name": qr.ShopName,
+	})
+}
+
+// ResolveBookingQR maps a scanned short code to its shop (public, no auth).
+func (h *BookingPublicHandler) ResolveBookingQR(c *gin.Context) {
+	if h.qr == nil {
+		response.ErrorResponse(c, http.StatusServiceUnavailable, "Appointment QR is not available", nil, nil)
+		return
+	}
+	res, err := h.qr.Lookup(c.Request.Context(), c.Param("code"))
+	if err != nil {
+		if errors.Is(err, bookingqr.ErrNotFound) {
+			response.ErrorResponse(c, http.StatusNotFound, "QR code not found", err, nil)
+			return
+		}
+		response.ErrorResponse(c, http.StatusInternalServerError, "Could not look up the QR code", err, nil)
+		return
+	}
+	response.SuccessResponse(c, http.StatusOK, "appointment qr", res)
+}

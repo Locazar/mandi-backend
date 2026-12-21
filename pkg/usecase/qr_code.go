@@ -245,6 +245,10 @@ func (u *QRCodeUseCase) allocateShortCode(ctx context.Context) (string, error) {
 	return "", ErrQRShortCodeGen
 }
 
+// GenerateShortCode returns a new random short code (same alphabet/length as
+// admin-created codes). Uniqueness is the caller's job (DB unique index).
+func GenerateShortCode() (string, error) { return randomShortCode(shortCodeLen) }
+
 func randomShortCode(n int) (string, error) {
 	buf := make([]byte, n)
 	if _, err := rand.Read(buf); err != nil {

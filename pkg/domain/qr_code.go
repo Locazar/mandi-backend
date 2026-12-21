@@ -16,9 +16,12 @@ type QRCode struct {
 	ScanCount     int64      `json:"scan_count" gorm:"not null;default:0"`
 	LastScannedAt *time.Time `json:"last_scanned_at,omitempty"`
 	CreatedBy     string     `json:"created_by,omitempty" gorm:"type:varchar(32)"`
-	CreatedAt     time.Time  `json:"created_at" gorm:"autoCreateTime"`
-	UpdatedAt     time.Time  `json:"updated_at" gorm:"autoUpdateTime"`
-	DeletedAt     *time.Time `json:"-" gorm:"index"`
+	// ShopID is set only for a shop's appointment QR (one live row per shop,
+	// enforced by uidx_qr_codes_shop_id); nil for ordinary admin QR codes.
+	ShopID    *string    `json:"shop_id,omitempty" gorm:"type:varchar(32)"`
+	CreatedAt time.Time  `json:"created_at" gorm:"autoCreateTime"`
+	UpdatedAt time.Time  `json:"updated_at" gorm:"autoUpdateTime"`
+	DeletedAt *time.Time `json:"-" gorm:"index"`
 
 	// ShortURL and QRImageURL are computed on read (never persisted); they let
 	// the admin-portal render/download without knowing the server host.

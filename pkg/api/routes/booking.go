@@ -73,6 +73,9 @@ func BookingRoutes(
 		// Public, token-gated .ics subscription feed — "share the calendar with
 		// anyone" (any calendar app subscribes by URL; see booking_calendar_feed.go).
 		bk.GET("/public/calendar/:shop_id", publicH.GetCalendarFeed)
+
+		// Customer-app scanner: resolve a scanned appointment-QR code to its shop.
+		bk.GET("/public/qr/:code", publicH.ResolveBookingQR)
 	}
 
 	// ── Seller ───────────────────────────────────────────────────────────
@@ -85,6 +88,7 @@ func BookingRoutes(
 	seller := api.Group("/seller/booking", mw.AuthenticateAdmin())
 	{
 		seller.GET("/access", sellerH.GetAccess)
+		seller.GET("/qr", sellerH.GetBookingQR)
 		seller.POST("/access-request", sellerH.RequestAccess)
 		seller.GET("/types", sellerH.GetTypes)
 		seller.PUT("/default-type", sellerH.SetDefaultType)
