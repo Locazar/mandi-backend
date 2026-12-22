@@ -884,7 +884,7 @@ func (c *UserHandler) GetShopByID(ctx *gin.Context) {
 	//	@Failure		400	{object}	response.Response{}	"Invalid shop ID"
 	//	@Failure		500	{object}	response.Response{}	"Failed to get shop by ID"
 	shopIDStr := ctx.Param("shop_id")
-	shopID := shopIDStr
+	shopID := resolveShopRef(ctx, shopIDStr)
 	userID := utils.GetUserIdFromContext(ctx)
 	withProducts := ctx.Query("with_products") == "true"
 
@@ -935,7 +935,7 @@ func (c *UserHandler) GetShopSocialDetails(ctx *gin.Context) {
 	//	@Failure		400	{object}	response.Response{}	"Invalid shop ID"
 	//	@Failure		500	{object}	response.Response{}	"Failed to get shop social details"
 	shopIDStr := ctx.Param("shop_id")
-	shopID := shopIDStr
+	shopID := resolveShopRef(ctx, shopIDStr)
 	userID := utils.GetUserIdFromContext(ctx)
 
 	socialDetails, err := c.userUseCase.GetShopSocialDetails(ctx, shopID, userID)
