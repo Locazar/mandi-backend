@@ -43,3 +43,19 @@ func TestResolveShopRef(t *testing.T) {
 		}
 	}
 }
+
+func TestShopRefParamMiddleware(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	old := shopCodeResolver
+	defer func() { shopCodeResolver = old }()
+	shopCodeResolver = fakeLookup{}
+	r := gin.New()
+	r.GET("/products/shop/:shop_id", ShopRefParam(), func(c *gin.Context) { c.String(200, c.Param("shop_id")) })
+	for in, want := range map[string]string{"UHRKA2Ch": "shp_real", "shp_x": "shp_x", "nope1234": "nope1234"} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", "/products/shop/"+in, nil))
+		if w.Body.String() != want {
+			t.Errorf("%s -> %s, want %s", in, w.Body.String(), want)
+		}
+	}
+}

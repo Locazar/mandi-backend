@@ -112,7 +112,7 @@ func UserRoutes(api *gin.RouterGroup, authHandler handlerInterface.AuthHandler, 
 			product.GET("/locations", productHandler.GetProductSearchLocations)
 			product.GET("/radius", productHandler.GetProductsByRadius)
 			product.GET("/nearby", productHandler.GetNearbyProductsByPincode)
-			product.GET("/shop/:shop_id", productHandler.GetAllProductItemsUser())
+			product.GET("/shop/:shop_id", handler.ShopRefParam(), productHandler.GetAllProductItemsUser())
 
 			productViewed := product.Group("/viewed-products")
 			{
@@ -211,8 +211,8 @@ func UserRoutes(api *gin.RouterGroup, authHandler handlerInterface.AuthHandler, 
 		shop := api.Group("/shop")
 		{
 			shop.GET("/search", userHandler.SearchShopList)
-			shop.GET("/:shop_id", userHandler.GetShopByID)
-			shop.GET("/:shop_id/social", userHandler.GetShopSocialDetails)
+			shop.GET("/:shop_id", handler.ShopRefParam(), userHandler.GetShopByID)
+			shop.GET("/:shop_id/social", handler.ShopRefParam(), userHandler.GetShopSocialDetails)
 			// shop.GET("/:shop_id", productHandler.GetProductItemsByShopID())
 		}
 
@@ -220,50 +220,50 @@ func UserRoutes(api *gin.RouterGroup, authHandler handlerInterface.AuthHandler, 
 		{
 			follow := social.Group("/follow")
 			{
-				follow.POST("/shop/:shop_id", userHandler.FollowShop)
-				follow.DELETE("/shop/:shop_id", userHandler.UnfollowShop)
-				follow.GET("/shop/:shop_id/is-following", userHandler.IsFollowingShop)
+				follow.POST("/shop/:shop_id", handler.ShopRefParam(), userHandler.FollowShop)
+				follow.DELETE("/shop/:shop_id", handler.ShopRefParam(), userHandler.UnfollowShop)
+				follow.GET("/shop/:shop_id/is-following", handler.ShopRefParam(), userHandler.IsFollowingShop)
 				follow.GET("/my-shops", userHandler.GetMyFollowedShops)
 				follow.GET("/:id", userHandler.GetFollowedShops)       // get list of shops the user is following
-				follow.GET("/shop/:shop_id", userHandler.GetFollowers) // backward compat - get list of shops the user is following
+				follow.GET("/shop/:shop_id", handler.ShopRefParam(), userHandler.GetFollowers) // backward compat - get list of shops the user is following
 			}
 
 			// Unified endpoint for creating/updating shop rating and review together
 			// Payload: rating (number, optional), review (text, optional), comments (text, optional), shop_id, customer_id
 			feedback := social.Group("/feedback")
 			{
-				feedback.POST("/shop/:shop_id", userHandler.SaveShopRatingAndReview)    // Create rating and review in single call
-				feedback.PUT("/shop/:shop_id", userHandler.SaveShopRatingAndReview)     // Update rating and review
-				feedback.PATCH("/shop/:shop_id", userHandler.SaveShopRatingAndReview)   // Update rating and review
-				feedback.GET("/shop/:shop_id", userHandler.GetShopFeedback)             // Get rating and review
-				feedback.GET("/shop/:shop_id/summary", userHandler.GetShopFeedbackSummary)
+				feedback.POST("/shop/:shop_id", handler.ShopRefParam(), userHandler.SaveShopRatingAndReview)    // Create rating and review in single call
+				feedback.PUT("/shop/:shop_id", handler.ShopRefParam(), userHandler.SaveShopRatingAndReview)     // Update rating and review
+				feedback.PATCH("/shop/:shop_id", handler.ShopRefParam(), userHandler.SaveShopRatingAndReview)   // Update rating and review
+				feedback.GET("/shop/:shop_id", handler.ShopRefParam(), userHandler.GetShopFeedback)             // Get rating and review
+				feedback.GET("/shop/:shop_id/summary", handler.ShopRefParam(), userHandler.GetShopFeedbackSummary)
 			}
 
 			// Legacy endpoints for backward compatibility
 			rating := social.Group("/rating")
 			{
-				rating.POST("/shop/:shop_id", userHandler.RateShop)
-				rating.GET("/shop/:shop_id", userHandler.GetAllShopRatings)
-				rating.PUT("/shop/:shop_id", userHandler.RateShop)   // backward compat
-				rating.PATCH("/shop/:shop_id", userHandler.RateShop) // backward compat
-				rating.GET("/shop/:shop_id/average-rating", userHandler.GetShopAverageRating)
-				rating.GET("/shop/:shop_id/rating-distribution", userHandler.GetShopRatingDistribution)
+				rating.POST("/shop/:shop_id", handler.ShopRefParam(), userHandler.RateShop)
+				rating.GET("/shop/:shop_id", handler.ShopRefParam(), userHandler.GetAllShopRatings)
+				rating.PUT("/shop/:shop_id", handler.ShopRefParam(), userHandler.RateShop)   // backward compat
+				rating.PATCH("/shop/:shop_id", handler.ShopRefParam(), userHandler.RateShop) // backward compat
+				rating.GET("/shop/:shop_id/average-rating", handler.ShopRefParam(), userHandler.GetShopAverageRating)
+				rating.GET("/shop/:shop_id/rating-distribution", handler.ShopRefParam(), userHandler.GetShopRatingDistribution)
 			}
 
 			review := social.Group("/review")
 			{
-				review.POST("/shop/:shop_id", userHandler.ReviewShop)
-				review.GET("/shop/:shop_id", userHandler.GetUserShopReview)
-				review.PUT("/shop/:shop_id", userHandler.ReviewShop)
-				review.PATCH("/shop/:shop_id", userHandler.ReviewShop)
-				review.GET("/shop/:shop_id/reviews", userHandler.GetAllShopReviews)
+				review.POST("/shop/:shop_id", handler.ShopRefParam(), userHandler.ReviewShop)
+				review.GET("/shop/:shop_id", handler.ShopRefParam(), userHandler.GetUserShopReview)
+				review.PUT("/shop/:shop_id", handler.ShopRefParam(), userHandler.ReviewShop)
+				review.PATCH("/shop/:shop_id", handler.ShopRefParam(), userHandler.ReviewShop)
+				review.GET("/shop/:shop_id/reviews", handler.ShopRefParam(), userHandler.GetAllShopReviews)
 			}
 
 			like := social.Group("/like")
 			{
-				like.POST("/shop/:shop_id", userHandler.LikeShop)
-				like.DELETE("/shop/:shop_id", userHandler.UnlikeShop)
-				like.GET("/shop/:shop_id/is-liked", userHandler.IsLikedShop)
+				like.POST("/shop/:shop_id", handler.ShopRefParam(), userHandler.LikeShop)
+				like.DELETE("/shop/:shop_id", handler.ShopRefParam(), userHandler.UnlikeShop)
+				like.GET("/shop/:shop_id/is-liked", handler.ShopRefParam(), userHandler.IsLikedShop)
 				like.GET("/:id", userHandler.GetLikedShops)
 			}
 

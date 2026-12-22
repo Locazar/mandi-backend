@@ -85,6 +85,8 @@ func BookingRoutes(
 	sellerShop.GET("/share-link", sellerH.ShopShareLink)
 	// Mapped QR codes (shop page, walk-in page, booking page): code -> shop id.
 	sellerShop.GET("/qr", sellerH.GetShopQR)
+	// The same QR drawn by the server as a PNG (short link only).
+	sellerShop.GET("/qr/image", sellerH.GetShopQRImage)
 	// The seller deletes their own account (store requirement).
 	api.Group("/seller/account", mw.AuthenticateAdmin()).POST("/delete", sellerH.DeleteAccount)
 

@@ -3,12 +3,14 @@ package handler
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rohit221990/mandi-backend/pkg/api/handler/response"
 	"github.com/rohit221990/mandi-backend/pkg/service/bookingqr"
 	"github.com/rohit221990/mandi-backend/pkg/service/shoplink"
+	qrcode "github.com/skip2/go-qrcode"
 )
 
 // bookingQRShortURL builds the branded short link with the same precedence as
@@ -116,4 +118,51 @@ func (h *BookingPublicHandler) ResolveBookingQR(c *gin.Context) {
 		return
 	}
 	response.SuccessResponse(c, http.StatusOK, "appointment qr", res)
+}
+
+// GetShopQRImage renders the seller's mapped QR as a PNG (?kind=shop|walkin|
+// booking, ?size=128..1024, default 512). It encodes only the short link, so
+// the image never carries the shop id. Same auth and code as GetShopQR.
+func (h *BookingSellerHandler) GetShopQRImage(c *gin.Context) {
+	shopID, ok := h.shopID(c)
+	if !ok {
+		return
+	}
+	kind := strings.TrimSpace(c.DefaultQuery("kind", bookingqr.KindShop))
+	if !bookingqr.ValidKind(kind) {
+		response.ErrorResponse(c, http.StatusBadRequest, "Unknown QR kind", nil, nil)
+		return
+	}
+	if h.qr == nil {
+		response.ErrorResponse(c, http.StatusServiceUnavailable, "QR is not available", nil, nil)
+		return
+	}
+	size := 512
+	if q := c.Query("size"); q != "" {
+		if n, err := strconv.Atoi(q); err == nil {
+			size = n
+		}
+	}
+	if size < 128 {
+		size = 128
+	}
+	if size > 1024 {
+		size = 1024
+	}
+	qr, err := h.qr.GetOrCreateKind(c.Request.Context(), shopID, kind)
+	if err != nil {
+		if errors.Is(err, shoplink.ErrNoShop) {
+			response.ErrorResponse(c, http.StatusNotFound, "No shop found for this seller", err, nil)
+			return
+		}
+		response.ErrorResponse(c, http.StatusInternalServerError, "Could not prepare the QR", err, nil)
+		return
+	}
+	png, err := qrcode.Encode(bookingQRShortURL(h.qrRedirectBase, qr.Code), qrcode.Medium, size)
+	if err != nil {
+		response.ErrorResponse(c, http.StatusInternalServerError, "Could not draw the QR", err, nil)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.Data(http.StatusOK, "image/png", png)
 }

@@ -34,3 +34,18 @@ func resolveShopRef(ctx *gin.Context, ref string) string {
 	}
 	return r.ShopID
 }
+
+// ShopRefParam is route middleware: it swaps a QR short code in the :shop_id
+// path value for the real shop id before the handler runs, so every shop
+// endpoint (products, follow, rating, review, like, feedback) accepts what an
+// older customer app took from the scanner. Real ids pass through untouched.
+func ShopRefParam() gin.HandlerFunc {
+	return func(ctx *gin.Context) {
+		for i := range ctx.Params {
+			if ctx.Params[i].Key == "shop_id" {
+				ctx.Params[i].Value = resolveShopRef(ctx, ctx.Params[i].Value)
+			}
+		}
+		ctx.Next()
+	}
+}

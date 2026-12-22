@@ -63,6 +63,7 @@ func TestBookingRoutes_NoGinConflict(t *testing.T) {
 		"GET /api/seller/booking/qr":                        false,
 		"GET /api/booking/public/qr/:code":                  false,
 		"GET /api/seller/shop/qr":                           false,
+		"GET /api/seller/shop/qr/image":                     false,
 		"GET /api/seller/booking/types":                     false,
 		"PUT /api/seller/booking/default-type":              false,
 	}
