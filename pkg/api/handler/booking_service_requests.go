@@ -226,6 +226,7 @@ func (h *BookingPublicHandler) CreateServiceRequest(c *gin.Context) {
 		response.ErrorResponse(c, http.StatusBadRequest, "Please fill in the bulk order request", err, nil)
 		return
 	}
+	req.ShopID = resolveShopRef(c, req.ShopID)
 	if !req.Consent {
 		response.ErrorResponse(c, http.StatusBadRequest,
 			"Please agree to share your details with the shop so they can contact you", nil, nil)

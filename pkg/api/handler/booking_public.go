@@ -396,6 +396,7 @@ func (h *BookingPublicHandler) CreateBooking(c *gin.Context) {
 		response.ErrorResponse(c, http.StatusBadRequest, "Validation failed", err, nil)
 		return
 	}
+	req.ShopID = resolveShopRef(c, req.ShopID)
 	start, err := time.Parse(time.RFC3339, req.Start)
 	if err != nil {
 		response.ErrorResponse(c, http.StatusBadRequest, "Invalid start time (RFC3339)", err, nil)
@@ -444,6 +445,7 @@ func (h *BookingPublicHandler) CreateToken(c *gin.Context) {
 		response.ErrorResponse(c, http.StatusBadRequest, "Validation failed", err, nil)
 		return
 	}
+	req.ShopID = resolveShopRef(c, req.ShopID)
 	name, phone, cerr := cleanContact(req.Name, req.Phone)
 	if cerr != nil {
 		response.ErrorResponse(c, http.StatusBadRequest, cerr.Error(), cerr, nil)

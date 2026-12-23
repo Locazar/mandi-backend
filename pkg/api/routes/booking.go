@@ -27,10 +27,10 @@ func BookingRoutes(
 	// different param names on the same path segment).
 	bk := api.Group("/booking")
 	{
-		bk.GET("/shops/:shop_id/config", publicH.GetShopBookingConfig)
-		bk.GET("/shops/:shop_id/services", publicH.ListShopServices)
-		bk.GET("/shops/:shop_id/staff", publicH.ListShopStaff)
-		bk.GET("/shops/:shop_id/availability", publicH.GetAvailability)
+		bk.GET("/shops/:shop_id/config", handler.ShopRefParam(), publicH.GetShopBookingConfig)
+		bk.GET("/shops/:shop_id/services", handler.ShopRefParam(), publicH.ListShopServices)
+		bk.GET("/shops/:shop_id/staff", handler.ShopRefParam(), publicH.ListShopStaff)
+		bk.GET("/shops/:shop_id/availability", handler.ShopRefParam(), publicH.GetAvailability)
 
 		// Batch: which services across these shops are bookable right now
 		// (seller enabled the service + booking is on). Powers home "Book".
@@ -48,7 +48,7 @@ func BookingRoutes(
 		// Booking requests for a service's booking type ("Carpentry: Whole
 		// house furniture work"). Sending one needs a signed-in customer (a
 		// guest session is refused inside the handler).
-		bk.GET("/shops/:shop_id/request-types", publicH.ListShopRequestTypes)
+		bk.GET("/shops/:shop_id/request-types", handler.ShopRefParam(), publicH.ListShopRequestTypes)
 		// Batch: which services across these shops take bulk order requests.
 		bk.GET("/bulk", publicH.ListBulkServices)
 		bk.POST("/service-requests", mw.AuthenticateUser(), publicH.CreateServiceRequest)
