@@ -39,6 +39,10 @@ func NewDealHandler(dealUseCase usecaseInterfaces.DealUseCase) *DealHandler {
 //	@Router      /deals/ [get]
 func (h *DealHandler) GetAllDeals(ctx *gin.Context) {
 	filter := request.ParseDealFilter(ctx)
+	// A shop filter may be a QR short code from an older customer app; real ids pass through.
+	if filter.ShopID != "" {
+		filter.ShopID = resolveShopRef(ctx, filter.ShopID)
+	}
 	deals, total, err := h.dealUseCase.GetAllDeals(ctx, filter)
 	if err != nil {
 		response.ErrorResponse(ctx, http.StatusInternalServerError, "Failed to retrieve deals", err, nil)
