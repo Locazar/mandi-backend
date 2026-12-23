@@ -3,6 +3,7 @@ package handler
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -24,6 +25,23 @@ func bookingQRShortURL(override, code string) string {
 		base = "https://locazar.com/r"
 	}
 	return base + "/" + code
+}
+
+// shopQRLinkBase is where the shop QR points. The released customer apps read
+// the shop from a scanned link only when it is a bare shop id or ends in
+// /shop/<shopId>; they do not resolve /r/<code> short links. So the shop QR
+// encodes this plain link (the website redirects an id to the shop's own page,
+// which is also what a phone camera follows). The shop id is not a secret: it is
+// already in every shared shop link. Walk-in and booking QRs keep the branded
+// short link, because they are opened by a phone camera, not the in-app scanner.
+const shopQRLinkBase = "https://locazar.in/shop"
+
+// qrLink is the link a seller's QR encodes for kind.
+func qrLink(kind, shopID, redirectOverride, code string) string {
+	if kind == bookingqr.KindShop && strings.TrimSpace(shopID) != "" {
+		return shopQRLinkBase + "/" + url.PathEscape(strings.TrimSpace(shopID))
+	}
+	return bookingQRShortURL(redirectOverride, code)
 }
 
 // WithBookingQR wires the appointment-QR store and the branded short-link
@@ -95,7 +113,7 @@ func (h *BookingSellerHandler) GetShopQR(c *gin.Context) {
 	}
 	response.SuccessResponse(c, http.StatusOK, "shop qr", gin.H{
 		"code":      qr.Code,
-		"short_url": bookingQRShortURL(h.qrRedirectBase, qr.Code),
+		"short_url": qrLink(kind, shopID, h.qrRedirectBase, qr.Code),
 		"shop_id":   qr.ShopID,
 		"shop_name": qr.ShopName,
 		"kind":      kind,
@@ -121,8 +139,8 @@ func (h *BookingPublicHandler) ResolveBookingQR(c *gin.Context) {
 }
 
 // GetShopQRImage renders the seller's mapped QR as a PNG (?kind=shop|walkin|
-// booking, ?size=128..1024, default 512). It encodes only the short link, so
-// the image never carries the shop id. Same auth and code as GetShopQR.
+// booking, ?size=128..1024, default 512). It encodes the same link GetShopQR
+// returns (see qrLink). Same auth and code as GetShopQR.
 func (h *BookingSellerHandler) GetShopQRImage(c *gin.Context) {
 	shopID, ok := h.shopID(c)
 	if !ok {
@@ -158,7 +176,7 @@ func (h *BookingSellerHandler) GetShopQRImage(c *gin.Context) {
 		response.ErrorResponse(c, http.StatusInternalServerError, "Could not prepare the QR", err, nil)
 		return
 	}
-	png, err := qrcode.Encode(bookingQRShortURL(h.qrRedirectBase, qr.Code), qrcode.Medium, size)
+	png, err := qrcode.Encode(qrLink(kind, shopID, h.qrRedirectBase, qr.Code), qrcode.Medium, size)
 	if err != nil {
 		response.ErrorResponse(c, http.StatusInternalServerError, "Could not draw the QR", err, nil)
 		return
