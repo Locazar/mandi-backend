@@ -1176,7 +1176,7 @@ func (uc *bookingUseCase) notifySeller(b *domain.Booking, eventType, title, body
 				sound = s
 			}
 		}
-		_, _ = uc.notifier.SendPushNotification(ctx, request.SendPushRequest{
+		delivered, err := uc.notifier.SendPushNotification(ctx, request.SendPushRequest{
 			OwnerID:   shopID,
 			OwnerType: "seller",
 			Title:     title,
@@ -1195,6 +1195,12 @@ func (uc *bookingUseCase) notifySeller(b *domain.Booking, eventType, title, body
 				"document_id":        id,
 			},
 		})
+		// Never fails the booking, but a lost push must be visible in the logs.
+		if err != nil {
+			log.Printf("[booking] notify seller shop=%s booking=%s event=%s: %v", shopID, code, eventType, err)
+		} else if !delivered {
+			log.Printf("[booking] seller not notified (no active device) shop=%s booking=%s event=%s", shopID, code, eventType)
+		}
 	}()
 }
 
@@ -1298,7 +1304,7 @@ func (uc *bookingUseCase) notifyCustomer(b *domain.Booking, eventType, title, bo
 	}
 	customerID, code, id, status := *b.CustomerID, b.Code, b.ID, string(b.Status)
 	go func() {
-		_, _ = uc.notifier.SendPushNotification(context.Background(), request.SendPushRequest{
+		delivered, err := uc.notifier.SendPushNotification(context.Background(), request.SendPushRequest{
 			OwnerID:   customerID,
 			OwnerType: "user",
 			Title:     title,
@@ -1312,6 +1318,12 @@ func (uc *bookingUseCase) notifyCustomer(b *domain.Booking, eventType, title, bo
 				"link":           "/b/" + code,
 			},
 		})
+		// Never fails the booking, but a lost push must be visible in the logs.
+		if err != nil {
+			log.Printf("[booking] notify customer booking=%s event=%s: %v", code, eventType, err)
+		} else if !delivered {
+			log.Printf("[booking] customer not notified (no active device) booking=%s event=%s", code, eventType)
+		}
 	}()
 }
 
