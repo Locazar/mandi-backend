@@ -315,7 +315,7 @@ func (h *BookingSellerHandler) serviceParam(c *gin.Context) (string, bool) {
 		return "", false
 	}
 	if !ok {
-		response.ErrorResponse(c, http.StatusBadRequest, "Bulk orders are only for services", nil, nil)
+		response.ErrorResponse(c, http.StatusBadRequest, "Large Orders are only for services", nil, nil)
 		return "", false
 	}
 	return subID, true
@@ -330,12 +330,12 @@ func (h *BookingSellerHandler) BulkStatus(c *gin.Context) {
 	}
 	on, err := h.access.BulkEnabledAny(c.Request.Context(), shopID)
 	if err != nil {
-		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to load bulk orders", err, nil)
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to load large orders", err, nil)
 		return
 	}
 	// "enabled" is the per-service switch (unchanged); "products" says some
 	// product of the shop takes bulk orders.
-	response.SuccessResponse(c, http.StatusOK, "Bulk orders", gin.H{
+	response.SuccessResponse(c, http.StatusOK, "Large Orders", gin.H{
 		"enabled":  on,
 		"products": h.access.ProductBulkAny(c.Request.Context(), shopID),
 	})
@@ -353,10 +353,10 @@ func (h *BookingSellerHandler) GetBulk(c *gin.Context) {
 	}
 	out, err := h.access.Bulk(c.Request.Context(), shopID, subID)
 	if err != nil {
-		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to load bulk orders", err, nil)
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to load large orders", err, nil)
 		return
 	}
-	response.SuccessResponse(c, http.StatusOK, "Bulk orders", out)
+	response.SuccessResponse(c, http.StatusOK, "Large Orders", out)
 }
 
 type putBulkRequest struct {
@@ -383,25 +383,25 @@ func (h *BookingSellerHandler) PutBulk(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	if *req.Enabled && len(*req.TypeIDs) == 0 {
-		response.ErrorResponse(c, http.StatusBadRequest, "Choose at least one bulk order type", nil, nil)
+		response.ErrorResponse(c, http.StatusBadRequest, "Choose at least one large order type", nil, nil)
 		return
 	}
 	if err := h.access.SetBulk(ctx, shopID, subID, *req.Enabled, *req.TypeIDs); err != nil {
 		if errors.Is(err, bookingaccess.ErrUnknownRequestType) {
-			response.ErrorResponse(c, http.StatusBadRequest, "One of the bulk order types doesn't belong to this service", nil, nil)
+			response.ErrorResponse(c, http.StatusBadRequest, "One of the large order types doesn't belong to this service", nil, nil)
 			return
 		}
-		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to save bulk orders", err, nil)
+		response.ErrorResponse(c, http.StatusInternalServerError, "Failed to save large orders", err, nil)
 		return
 	}
 	out, err := h.access.Bulk(ctx, shopID, subID)
 	if err != nil {
 		// Saved; don't report the save as failed.
-		log.Printf("bulk orders: reload after save for shop %s: %v", shopID, err)
-		response.SuccessResponse(c, http.StatusOK, "Bulk orders saved", nil)
+		log.Printf("large orders: reload after save for shop %s: %v", shopID, err)
+		response.SuccessResponse(c, http.StatusOK, "Large Orders saved", nil)
 		return
 	}
-	response.SuccessResponse(c, http.StatusOK, "Bulk orders saved", out)
+	response.SuccessResponse(c, http.StatusOK, "Large Orders saved", out)
 }
 
 type addOwnOptionRequest struct {

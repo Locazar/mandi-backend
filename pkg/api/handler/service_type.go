@@ -342,7 +342,7 @@ func (h *ServiceTypeHandler) ProductBulk(c *gin.Context) {
 		h.productBulkError(c, err)
 		return
 	}
-	response.SuccessResponse(c, http.StatusOK, "Product bulk orders", gin.H{"enabled": on})
+	response.SuccessResponse(c, http.StatusOK, "Product large orders", gin.H{"enabled": on})
 }
 
 // SetProductBulk switches bulk orders on or off for one of the seller's products.
@@ -362,7 +362,7 @@ func (h *ServiceTypeHandler) SetProductBulk(c *gin.Context) {
 		h.productBulkError(c, err)
 		return
 	}
-	response.SuccessResponse(c, http.StatusOK, "Product bulk orders saved", gin.H{"enabled": *body.Enabled})
+	response.SuccessResponse(c, http.StatusOK, "Product large orders saved", gin.H{"enabled": *body.Enabled})
 }
 
 func (h *ServiceTypeHandler) productBulkError(c *gin.Context, err error) {
@@ -370,7 +370,7 @@ func (h *ServiceTypeHandler) productBulkError(c *gin.Context, err error) {
 		response.ErrorResponse(c, http.StatusNotFound, "Product not found", err, nil)
 		return
 	}
-	response.ErrorResponse(c, http.StatusInternalServerError, "Could not load bulk orders", err, nil)
+	response.ErrorResponse(c, http.StatusInternalServerError, "Could not load large orders", err, nil)
 }
 
 // PublicProductBulk answers, for ?ids=a,b,c, which of those products take bulk
@@ -391,8 +391,8 @@ func (h *ServiceTypeHandler) PublicProductBulk(c *gin.Context) {
 	}
 	out, err := h.access.ProductBulkEnabled(c.Request.Context(), ids)
 	if err != nil {
-		response.ErrorResponse(c, http.StatusInternalServerError, "Could not load bulk orders", err, nil)
+		response.ErrorResponse(c, http.StatusInternalServerError, "Could not load large orders", err, nil)
 		return
 	}
-	response.SuccessResponse(c, http.StatusOK, "Bulk order products", gin.H{"product_item_ids": out})
+	response.SuccessResponse(c, http.StatusOK, "Large Order products", gin.H{"product_item_ids": out})
 }

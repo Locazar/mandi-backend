@@ -430,7 +430,7 @@ func (s *Store) RemoveOwnOption(ctx context.Context, shopID, subID, id string) e
 
 // ErrNotAService: the sub-category is not an active one in the Services
 // department, so it can't take bulk orders.
-var ErrNotAService = errors.New("bulk orders are only for services")
+var ErrNotAService = errors.New("large orders are only for services")
 
 // BulkSettings is one service's bulk order setup for a shop.
 type BulkSettings struct {
