@@ -104,14 +104,16 @@ func (h *BookingPublicHandler) GetShopBookingConfig(c *gin.Context) {
 		return
 	}
 	response.SuccessResponse(c, http.StatusOK, "Booking config", gin.H{
-		"enabled":        cfg.Bool("booking.enabled"),
-		"paused":         cfg.String("booking.pausedUntil"),
-		"enabledModes":   cfg.StringSlice("booking.enabledModes"),
-		"approvalMode":   cfg.String("booking.approvalMode"),
-		"priceDisplay":   cfg.Bool("booking.priceDisplay"),
-		"timezone":       cfg.String("booking.timezone"),
-		"minLeadMin":     cfg.Int("booking.minLeadMin"),
-		"maxAdvanceDays": cfg.Int("booking.maxAdvanceDays"),
+		"enabled":      cfg.Bool("booking.enabled"),
+		"paused":       cfg.String("booking.pausedUntil"),
+		"enabledModes": cfg.StringSlice("booking.enabledModes"),
+		"approvalMode": cfg.String("booking.approvalMode"),
+		"priceDisplay": cfg.Bool("booking.priceDisplay"),
+		// Off hides provider names: the staff list below comes back empty too.
+		"showProviderNames": cfg.Bool("booking.showProviderNames"),
+		"timezone":          cfg.String("booking.timezone"),
+		"minLeadMin":        cfg.Int("booking.minLeadMin"),
+		"maxAdvanceDays":    cfg.Int("booking.maxAdvanceDays"),
 		// Shown on the booking page ("free to cancel until …", "slot held for …").
 		"cancelCutoffMin": cfg.Int("cancel.lateCancelMin"),
 		"graceMin":        cfg.Int("late.graceMin"),
@@ -132,8 +134,10 @@ type publicStaff struct {
 // other equipment are not people and are left out. A staff member with no
 // services listed offers every service.
 func (h *BookingPublicHandler) ListShopStaff(c *gin.Context) {
-	// A shop with booking off shows no staff.
-	if cfg, err := h.config.Resolve(c.Request.Context(), interfaces.ConfigScope{ShopID: c.Param("shop_id")}); err != nil || !cfg.Bool("booking.enabled") {
+	// A shop with booking off, or with provider names switched off, shows no
+	// staff: the customer apps then skip "Who would you like?" and any
+	// provider name on a booking.
+	if cfg, err := h.config.Resolve(c.Request.Context(), interfaces.ConfigScope{ShopID: c.Param("shop_id")}); err != nil || !cfg.Bool("booking.enabled") || !cfg.Bool("booking.showProviderNames") {
 		response.SuccessResponse(c, http.StatusOK, "Booking staff", []publicStaff{})
 		return
 	}

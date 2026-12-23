@@ -61,6 +61,7 @@ var catalogList = []ConfigKeyDef{
 	{Key: "booking.maxAdvanceDays", Type: TypeInt, Default: 14, Min: f(0), Max: f(365), LevelsAllowed: svcLevels, SellerEditable: true, Description: "How far ahead a customer may book"},
 	{Key: "booking.minLeadMin", Type: TypeDuration, Default: 30, Min: f(0), Max: f(1440), LevelsAllowed: svcLevels, SellerEditable: true, Description: "Earliest bookable time from now"},
 	{Key: "booking.timezone", Type: TypeString, Default: "Asia/Kolkata", LevelsAllowed: shopLevels, SellerEditable: false, Description: "Store UTC, display local"},
+	{Key: "booking.showProviderNames", Type: TypeBool, Default: true, LevelsAllowed: shopLevels, SellerEditable: false, Description: "Show service provider names to customers (the \"Who would you like?\" choice and the provider on a booking). Off hides them in the customer apps"},
 	{Key: "booking.priceDisplay", Type: TypeBool, Default: true, LevelsAllowed: svcLevels, SellerEditable: true, Description: "Show price, pay at shop"},
 	{Key: "slot.holdMin", Type: TypeDuration, Default: 5, Min: f(0), Max: f(60), LevelsAllowed: svcLevels, SellerEditable: false, Description: "Optional hold while on confirm screen"},
 
