@@ -47,6 +47,11 @@ type WAChatRepository interface {
 	// ID has already been processed. Used to deduplicate webhook retries.
 	HasInboundMessage(ctx context.Context, waMsgID string) (bool, error)
 
+	// ClaimInbound atomically marks a Meta message ID as being processed and
+	// returns true only for the first caller, even when the same webhook
+	// arrives twice at once or on two servers. Claim before replying.
+	ClaimInbound(ctx context.Context, waMsgID string) (bool, error)
+
 	// FindMessageByOutboundID returns the relayed message whose copy has the
 	// given Meta message ID — used to react to delivery-failure statuses.
 	FindMessageByOutboundID(ctx context.Context, outboundWaMsgID string) (domain.WAMessage, error)

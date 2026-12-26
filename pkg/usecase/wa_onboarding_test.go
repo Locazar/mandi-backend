@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -29,6 +30,13 @@ type memRepo struct {
 	shopPhone string
 	chats     []*domain.WAChat
 	msgs      []domain.WAMessage
+	claims    sync.Map
+	mu        sync.Mutex // guards msgs
+}
+
+func (r *memRepo) ClaimInbound(_ context.Context, id string) (bool, error) {
+	_, taken := r.claims.LoadOrStore(id, true)
+	return !taken, nil
 }
 
 func (r *memRepo) find(ok func(*domain.WAChat) bool) (domain.WAChat, error) {
@@ -74,10 +82,14 @@ func (r *memRepo) CreateChat(_ context.Context, c domain.WAChat) error {
 	return nil
 }
 func (r *memRepo) SaveMessage(_ context.Context, m domain.WAMessage) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.msgs = append(r.msgs, m)
 	return nil
 }
 func (r *memRepo) HasInboundMessage(_ context.Context, id string) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for _, m := range r.msgs {
 		if id != "" && m.WaMsgID == id {
 			return true, nil
@@ -227,6 +239,32 @@ func TestYesWithoutTeamPhoneAndExistingSeller(t *testing.T) {
 	send, _ = newBot(t, &memRepo{shopPhone: "9876543210"}, obTeam)
 	if out := send(obOwner, "yes", ""); len(out) == 0 || !strings.Contains(out[0].text, "already registered") {
 		t.Errorf("existing seller: %+v", out)
+	}
+}
+
+// Meta can deliver one message twice at the same moment.
+func TestDuplicateDeliveryIsAnsweredOnce(t *testing.T) {
+	_, meta := newBot(t, &memRepo{}, obTeam)
+	uc := &waChatUseCase{repo: &memRepo{}, wa: whatsapp.NewClient("1", "t"), notification: noPush{},
+		onboardingPhone: obTeam, sellerAppURL: waDefaultSellerAppURL}
+	msg := domain.WAWHMessage{From: obOwner, ID: "wamid.same", Type: "text", Text: &domain.WAWHText{Body: "YES"}}
+	var wg sync.WaitGroup
+	for i := 0; i < 5; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = uc.routeMessage(context.Background(), msg, "Glam Salon")
+		}()
+	}
+	wg.Wait()
+	toOwner := 0
+	for _, m := range meta.sent {
+		if m.to == obOwner {
+			toOwner++
+		}
+	}
+	if toOwner != 1 {
+		t.Errorf("owner got %d replies to one YES, want 1", toOwner)
 	}
 }
 

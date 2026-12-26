@@ -158,6 +158,14 @@ func (uc *waChatUseCase) routeMessage(ctx context.Context, msg domain.WAWHMessag
 		log.Printf("[wa_relay] duplicate webhook delivery skipped msg=%s", msg.ID)
 		return nil
 	}
+	// The check above misses a second copy that arrives while the first is
+	// still being answered, so claim the message before sending anything.
+	if first, err := uc.repo.ClaimInbound(ctx, msg.ID); err != nil {
+		log.Printf("[wa_relay] claim failed msg=%s: %v", msg.ID, err)
+	} else if !first {
+		log.Printf("[wa_relay] duplicate webhook delivery skipped (claimed) msg=%s", msg.ID)
+		return nil
+	}
 
 	body := ""
 	if msg.Text != nil {

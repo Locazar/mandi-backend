@@ -49,6 +49,10 @@ var waRelaySchema = []string{
 		body       text,
 		created_at timestamptz
 	)`,
+	`CREATE TABLE IF NOT EXISTS wa_inbound_claims (
+		wa_msg_id  varchar(255) PRIMARY KEY,
+		created_at timestamptz NOT NULL DEFAULT now()
+	)`,
 	`ALTER TABLE wa_messages ADD COLUMN IF NOT EXISTS outbound_wa_msg_id varchar(255)`,
 	`CREATE INDEX IF NOT EXISTS idx_wa_chats_customer_phone ON wa_chats (customer_phone)`,
 	`CREATE INDEX IF NOT EXISTS idx_wa_chats_shop_id ON wa_chats (shop_id)`,
@@ -189,6 +193,15 @@ func (r *waChatRepository) HasInboundMessage(ctx context.Context, waMsgID string
 	err := r.db.WithContext(ctx).Model(&domain.WAMessage{}).
 		Where("wa_msg_id = ?", waMsgID).Count(&count).Error
 	return count > 0, err
+}
+
+func (r *waChatRepository) ClaimInbound(ctx context.Context, waMsgID string) (bool, error) {
+	if waMsgID == "" {
+		return true, nil
+	}
+	res := r.db.WithContext(ctx).Exec(
+		"INSERT INTO wa_inbound_claims (wa_msg_id) VALUES (?) ON CONFLICT (wa_msg_id) DO NOTHING", waMsgID)
+	return res.RowsAffected == 1, res.Error
 }
 
 func (r *waChatRepository) FindMessageByOutboundID(ctx context.Context, outboundWaMsgID string) (domain.WAMessage, error) {
