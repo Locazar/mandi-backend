@@ -77,6 +77,10 @@ type waChatUseCase struct {
 	// WA_RELAY_EXTRA_BLOCKED_WORDS (comma separated).
 	abuseFilter  bool
 	extraBlocked []string
+
+	// Seller sign-up bot, see wa_onboarding.go.
+	onboardingPhone string
+	sellerAppURL    string
 }
 
 func NewWAChatUseCase(
@@ -89,6 +93,10 @@ func NewWAChatUseCase(
 	if lang == "" {
 		lang = "en"
 	}
+	appURL := waSetting("WA_SELLER_APP_URL")
+	if appURL == "" {
+		appURL = waDefaultSellerAppURL
+	}
 	return &waChatUseCase{
 		repo:               repo,
 		adminRepo:          adminRepo,
@@ -99,6 +107,8 @@ func NewWAChatUseCase(
 		maskContacts:       strings.EqualFold(waSetting("WA_RELAY_MASK_CONTACTS"), "true"),
 		abuseFilter:        !strings.EqualFold(waSetting("WA_RELAY_ABUSE_FILTER"), "false"),
 		extraBlocked:       splitList(waSetting("WA_RELAY_EXTRA_BLOCKED_WORDS")),
+		onboardingPhone:    toE164IN(waSetting("WA_ONBOARDING_PHONE")),
+		sellerAppURL:       appURL,
 	}
 }
 
@@ -173,6 +183,14 @@ func (uc *waChatUseCase) routeMessage(ctx context.Context, msg domain.WAWHMessag
 		msg.ID, last4(msg.From), msg.Type, extractShopID(body), quotedID != "")
 	if !uc.wa.Enabled() {
 		log.Printf("[wa_relay] %v — cannot reply or relay", whatsapp.ErrNotConfigured)
+	}
+
+	// Shop owners answering a marketing template with YES, and the sign-up
+	// conversation that follows.
+	if handled, err := uc.handleOnboarding(ctx, msg.From, profileName, body, msg.ID, quotedID); handled {
+		return err
+	} else if err != nil {
+		log.Printf("[wa_onboarding] skipped msg=%s: %v", msg.ID, err)
 	}
 
 	// The same person can be a seller (for their own shop) and a customer
@@ -604,7 +622,17 @@ func (uc *waChatUseCase) ShopStats(ctx context.Context, from, to time.Time) ([]d
 	if err := uc.repo.EnsureTables(ctx); err != nil {
 		return nil, err
 	}
-	return uc.repo.ShopStats(ctx, from, to)
+	all, err := uc.repo.ShopStats(ctx, from, to)
+	if err != nil {
+		return nil, err
+	}
+	stats := make([]domain.WAShopStat, 0, len(all))
+	for _, st := range all {
+		if st.ShopID != waOnboardingShopID { // sign-ups are not shop enquiries
+			stats = append(stats, st)
+		}
+	}
+	return stats, nil
 }
 
 func (uc *waChatUseCase) GetChat(ctx context.Context, chatID string) (domain.WAChat, []domain.WAMessage, error) {

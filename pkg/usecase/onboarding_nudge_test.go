@@ -62,6 +62,13 @@ func (s *stubNotificationUC) SendPushNotification(_ context.Context, req request
 	return s.err == nil, s.err
 }
 
+// testNudgeSettings mirrors the production cadence: one slot every 2 days,
+// then a 7-day break before the next round. SendHour 0 makes a slot due from
+// the start of its IST day, so results don't depend on when the test runs.
+func testNudgeSettings() domain.OnboardingNudgeSettings {
+	return domain.OnboardingNudgeSettings{Enabled: true, GapHours: 48, WeekGapDays: 7, DurationDays: 7}
+}
+
 func allFourTemplates() []domain.OnboardingNudgeTemplate {
 	return []domain.OnboardingNudgeTemplate{
 		{Key: domain.NudgeAddProducts, Title: "Add products", Body: "add some products"},
@@ -91,7 +98,7 @@ func TestRunSweep_Disabled_SendsNothing(t *testing.T) {
 func TestRunSweep_SendsFirstSlotImmediatelyAtGoLive(t *testing.T) {
 	now := time.Now()
 	repo := &stubOnboardingNudgeRepo{
-		settings:  domain.OnboardingNudgeSettings{Enabled: true, GapHours: 2, DurationDays: 7},
+		settings:  testNudgeSettings(),
 		templates: allFourTemplates(),
 		candidates: []domain.OnboardingNudgeCandidate{
 			{ShopID: "shp_1", GoLiveAt: now.Add(-1 * time.Minute), ShopName: "Test Shop", City: "Jaipur"},
@@ -105,7 +112,7 @@ func TestRunSweep_SendsFirstSlotImmediatelyAtGoLive(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	// Only day-1 slot-0 (add_products) is due — go-live was 1 minute ago,
-	// slot 1 isn't due for another ~2 hours.
+	// slot 1 isn't due for another ~2 days.
 	if result.Sent != 1 {
 		t.Fatalf("expected exactly 1 send, got %d (marked=%v)", result.Sent, repo.marked)
 	}
@@ -120,7 +127,7 @@ func TestRunSweep_SendsFirstSlotImmediatelyAtGoLive(t *testing.T) {
 func TestRunSweep_SkipsAlreadySentSlots(t *testing.T) {
 	now := time.Now()
 	repo := &stubOnboardingNudgeRepo{
-		settings:  domain.OnboardingNudgeSettings{Enabled: true, GapHours: 2, DurationDays: 7},
+		settings:  testNudgeSettings(),
 		templates: allFourTemplates(),
 		candidates: []domain.OnboardingNudgeCandidate{
 			{ShopID: "shp_1", GoLiveAt: now.Add(-1 * time.Minute)},
@@ -144,11 +151,11 @@ func TestRunSweep_SkipsAlreadySentSlots(t *testing.T) {
 func TestRunSweep_CatchesUpMultipleDueSlotsInOneRun(t *testing.T) {
 	now := time.Now()
 	repo := &stubOnboardingNudgeRepo{
-		settings:  domain.OnboardingNudgeSettings{Enabled: true, GapHours: 2, DurationDays: 7},
+		settings:  testNudgeSettings(),
 		templates: allFourTemplates(),
 		candidates: []domain.OnboardingNudgeCandidate{
-			// Went live 5 hours ago: slots at +0h, +2h, +4h are all due (3 of 4 today).
-			{ShopID: "shp_1", GoLiveAt: now.Add(-5 * time.Hour), ShopName: "Test Shop"},
+			// Went live 5 days ago: slots at +0, +2 and +4 days are due, +6 is not.
+			{ShopID: "shp_1", GoLiveAt: now.Add(-5 * 24 * time.Hour), ShopName: "Test Shop"},
 		},
 	}
 	notif := &stubNotificationUC{}
@@ -166,12 +173,12 @@ func TestRunSweep_CatchesUpMultipleDueSlotsInOneRun(t *testing.T) {
 func TestRunSweep_InterpolatesShopLink(t *testing.T) {
 	now := time.Now()
 	// NudgeTemplateOrder puts view_shop at slot 3, due at go_live + 3*GapHours
-	// — go live 4 hours ago with a 1-hour gap so that slot is due.
+	// = 6 days — go live just over 6 days ago so that slot is due.
 	repo := &stubOnboardingNudgeRepo{
-		settings:  domain.OnboardingNudgeSettings{Enabled: true, GapHours: 1, DurationDays: 1},
+		settings:  testNudgeSettings(),
 		templates: []domain.OnboardingNudgeTemplate{{Key: domain.NudgeViewShop, Title: "View", Body: "Link: {{shop_link}}"}},
 		candidates: []domain.OnboardingNudgeCandidate{
-			{ShopID: "shp_1", GoLiveAt: now.Add(-4 * time.Hour), ShopName: "Fashion ForU", City: "Banglore"},
+			{ShopID: "shp_1", GoLiveAt: now.Add(-(6*24 + 1) * time.Hour), ShopName: "Fashion ForU", City: "Banglore"},
 		},
 	}
 	notif := &stubNotificationUC{}
@@ -193,7 +200,7 @@ func TestRunSweep_InterpolatesShopLink(t *testing.T) {
 func TestRunSweep_ForwardsTemplateRouteAsDataRoute(t *testing.T) {
 	now := time.Now()
 	repo := &stubOnboardingNudgeRepo{
-		settings: domain.OnboardingNudgeSettings{Enabled: true, GapHours: 2, DurationDays: 7},
+		settings: testNudgeSettings(),
 		templates: []domain.OnboardingNudgeTemplate{
 			{Key: domain.NudgeAddProducts, Title: "Add products", Body: "add some products", Route: "/home?tab=2"},
 		},
