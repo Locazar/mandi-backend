@@ -46,6 +46,10 @@ const (
 // deciding whether an un-quoted seller reply is ambiguous.
 const waAmbiguityWindow = 24 * time.Hour
 
+// waRepeatEnquiryWindow is how long the same pre-filled website enquiry from
+// the same customer to the same shop is treated as an accidental second send.
+const waRepeatEnquiryWindow = 10 * time.Minute
+
 var (
 	// 8+ digits, optionally separated by spaces, dashes, dots or brackets,
 	// with an optional leading + — covers 98765 43210, +91-98765-43210 etc.
@@ -343,6 +347,15 @@ func (uc *waChatUseCase) relayCustomerToSeller(ctx context.Context, customerPhon
 	sendAck := isFirst || extractShopID(body) != "" || chat.LastCustomerMsgAt == nil ||
 		time.Since(*chat.LastCustomerMsgAt) > waAmbiguityWindow
 
+	// Tapping the website's WhatsApp button twice sends the same enquiry twice.
+	// The seller only needs it once; the customer still gets the reply.
+	if !isFirst && extractShopID(body) != "" && uc.recentlyRelayed(ctx, chat.ID, body) {
+		log.Printf("[wa_relay] repeated website enquiry not relayed again chat=%s msg=%s", chat.ID, waMsgID)
+		uc.saveMessage(ctx, chat.ID, waMsgID, "", domain.WADirCustomerToSeller, body)
+		uc.sendSafe(customerPhone, waMsgCustomerAck)
+		return nil
+	}
+
 	cleanBody := uc.relayText(stripShopToken(body))
 	ref := chatRef(chat.ID)
 	who := "Customer " + ref
@@ -381,6 +394,24 @@ func (uc *waChatUseCase) relayCustomerToSeller(ctx context.Context, customerPhon
 		uc.sendSafe(customerPhone, waMsgCustomerAck)
 	}
 	return sendErr
+}
+
+// recentlyRelayed reports whether this exact customer message was already sent
+// on to the seller within waRepeatEnquiryWindow.
+func (uc *waChatUseCase) recentlyRelayed(ctx context.Context, chatID, body string) bool {
+	msgs, err := uc.repo.GetMessages(ctx, chatID)
+	if err != nil {
+		log.Printf("[wa_relay] repeat check failed chat=%s: %v", chatID, err)
+		return false // better twice than never
+	}
+	since := time.Now().Add(-waRepeatEnquiryWindow)
+	for _, m := range msgs {
+		if m.Direction == domain.WADirCustomerToSeller && m.OutboundWaMsgID != "" &&
+			m.Body == body && m.CreatedAt.After(since) {
+			return true
+		}
+	}
+	return false
 }
 
 // relaySellerToCustomer forwards a seller reply to the right customer.
@@ -458,6 +489,14 @@ func (uc *waChatUseCase) handleStatus(ctx context.Context, st domain.WAWHStatus)
 	m, err := uc.repo.FindMessageByOutboundID(ctx, st.ID)
 	if err != nil {
 		return // not a relayed message (e.g. an ack or a template already retried)
+	}
+	// Meta can deliver the same status twice at once, and both copies would find
+	// the message before the first resend is recorded. Handle each failure once.
+	if first, err := uc.repo.ClaimInbound(ctx, "failed:"+st.ID); err != nil {
+		log.Printf("[wa_relay] claim failed status out=%s: %v", st.ID, err)
+	} else if !first {
+		log.Printf("[wa_relay] duplicate failed status skipped out=%s", st.ID)
+		return
 	}
 	chat, err := uc.repo.GetChatByID(ctx, m.ChatID)
 	if err != nil {
