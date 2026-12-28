@@ -71,7 +71,9 @@ service cloud.firestore {
     }
 
     // Callback requests submitted by customers via the "Request a Call" form.
-    // Written unauthenticated (customer web app), read by admin portal.
+    // Written unauthenticated (customer web app). Holds customer names and phone
+    // numbers, so nobody reads it directly: the admin portal goes through
+    // GET /api/admin/call-requests (the backend's Admin SDK bypasses rules).
     match /call_requests/{docId} {
       allow create: if
         request.resource.data.keys().hasAll(['shop_id', 'customer_name', 'customer_phone', 'preferred_time']) &&
@@ -79,7 +81,7 @@ service cloud.firestore {
         request.resource.data.customer_name is string &&
         request.resource.data.customer_phone is string &&
         request.resource.data.preferred_time in ['now', 'later_today', 'tomorrow'];
-      allow read: if true;
+      allow read: if false;
       allow update, delete: if false;
     }
 
