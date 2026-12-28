@@ -46,21 +46,24 @@ func NewCallRequestHandler(uc interfaces.CallRequestUseCase, ts token.TokenServi
 }
 
 // phoneVerified reports whether the request carries the token of a customer
-// who logged in by OTP with this same phone number.
-func (h *CallRequestHandler) phoneVerified(ctx *gin.Context, phone string) (bool, error) {
+// who logged in by OTP with this same phone number, and why not when it does not.
+func (h *CallRequestHandler) phoneVerified(ctx *gin.Context, phone string) (ok bool, why string, err error) {
 	fields := strings.Fields(ctx.GetHeader("Authorization"))
 	if len(fields) != 2 || !strings.EqualFold(fields[0], "Bearer") {
-		return false, nil
+		return false, "no login token sent", nil
 	}
 	claims, err := h.tokenService.VerifyToken(token.VerifyTokenRequest{TokenString: fields[1], UsedFor: token.User})
 	if err != nil || claims.UserID == "" {
-		return false, nil
+		return false, "login token invalid or expired", nil
 	}
 	user, err := h.userRepo.FindUserByUserID(ctx.Request.Context(), claims.UserID)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
-	return samePhone(user.Phone, phone), nil
+	if !samePhone(user.Phone, phone) {
+		return false, "phone does not match the logged-in customer", nil
+	}
+	return true, "", nil
 }
 
 // List returns the newest call requests for the admin portal.
@@ -105,11 +108,14 @@ func (h *CallRequestHandler) Submit(ctx *gin.Context) {
 		preferredTime = "now"
 	}
 
-	verified, err := h.phoneVerified(ctx, customerPhone)
+	verified, why, err := h.phoneVerified(ctx, customerPhone)
 	if err != nil {
 		// A database hiccup must not lose the request: it still gets the push.
 		log.Printf("WARN [call_request] could not check the customer's phone for shop %s: %v", shopID, err)
-	} else if !verified && h.requireOTP {
+	} else if !verified {
+		log.Printf("WARN [call_request] unverified request for shop %q: %s (refused=%v)", shopID, why, h.requireOTP)
+	}
+	if err == nil && !verified && h.requireOTP {
 		response.ErrorResponse(ctx, http.StatusUnauthorized, "Please verify your phone number and try again.", errors.New("phone not verified"), nil)
 		return
 	}
