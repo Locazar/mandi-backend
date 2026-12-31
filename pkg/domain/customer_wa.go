@@ -40,3 +40,11 @@ type CustomerWALog struct {
 }
 
 func (CustomerWALog) TableName() string { return "customer_wa_logs" }
+
+// CustomerWASentPhone is one number that has already received a template
+// message, with when it last did and how many times.
+type CustomerWASentPhone struct {
+	Phone    string    `json:"phone"`
+	LastSent time.Time `json:"last_sent"`
+	Times    int       `json:"times"`
+}

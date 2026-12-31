@@ -77,6 +77,21 @@ func (r *customerWARepository) SaveLog(ctx context.Context, entry *domain.Custom
 	return r.db.WithContext(ctx).Create(entry).Error
 }
 
+func (r *customerWARepository) SentPhones(ctx context.Context, templateName string) ([]domain.CustomerWASentPhone, error) {
+	if err := r.ensureLogTable(); err != nil {
+		return nil, err
+	}
+	q := r.db.WithContext(ctx).Model(&domain.CustomerWALog{}).
+		Select("phone, MAX(created_at) AS last_sent, COUNT(*) AS times").
+		Where("status = ? AND phone <> ''", "sent")
+	if templateName != "" {
+		q = q.Where("template_name = ?", templateName)
+	}
+	var rows []domain.CustomerWASentPhone
+	err := q.Group("phone").Scan(&rows).Error
+	return rows, err
+}
+
 func (r *customerWARepository) ListLogs(ctx context.Context, limit int) ([]domain.CustomerWALog, error) {
 	if err := r.ensureLogTable(); err != nil {
 		return nil, err

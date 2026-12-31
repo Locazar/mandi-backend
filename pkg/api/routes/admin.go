@@ -713,6 +713,7 @@ func AdminRoutes(api *gin.RouterGroup, authHandler handlerInterface.AuthHandler,
 			customerWA.GET("/customers", customerWAHandler.ListCustomers)
 			customerWA.POST("/whatsapp/send", customerWAHandler.SendWhatsApp)
 			customerWA.GET("/whatsapp/log", customerWAHandler.GetLog)
+			customerWA.GET("/whatsapp/sent", customerWAHandler.GetSentPhones)
 			customerWA.GET("/whatsapp/templates", customerWAHandler.GetTemplates)
 		}
 

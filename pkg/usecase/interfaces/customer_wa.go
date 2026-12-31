@@ -53,5 +53,6 @@ type CustomerWAUseCase interface {
 	ListCustomers(ctx context.Context, search string, limit, offset int) ([]domain.CustomerWACandidate, int64, error)
 	SendWhatsApp(ctx context.Context, req CustomerWASendRequest) (CustomerWASendResult, error)
 	ListLogs(ctx context.Context, limit int) ([]domain.CustomerWALog, error)
+	SentPhones(ctx context.Context, templateName string) ([]domain.CustomerWASentPhone, error)
 	ListTemplates(ctx context.Context) ([]whatsapp.Template, error)
 }

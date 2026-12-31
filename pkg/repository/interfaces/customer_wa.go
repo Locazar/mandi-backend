@@ -23,4 +23,8 @@ type CustomerWARepository interface {
 
 	// ListLogs returns recent send log rows, newest first.
 	ListLogs(ctx context.Context, limit int) ([]domain.CustomerWALog, error)
+
+	// SentPhones returns every number that was successfully sent the given
+	// template (all templates when empty), with the last send time and count.
+	SentPhones(ctx context.Context, templateName string) ([]domain.CustomerWASentPhone, error)
 }

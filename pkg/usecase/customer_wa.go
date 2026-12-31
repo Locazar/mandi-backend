@@ -31,6 +31,10 @@ func (uc *customerWAUseCase) ListLogs(ctx context.Context, limit int) ([]domain.
 	return uc.repo.ListLogs(ctx, limit)
 }
 
+func (uc *customerWAUseCase) SentPhones(ctx context.Context, templateName string) ([]domain.CustomerWASentPhone, error) {
+	return uc.repo.SentPhones(ctx, strings.TrimSpace(templateName))
+}
+
 func (uc *customerWAUseCase) ListTemplates(ctx context.Context) ([]whatsapp.Template, error) {
 	if uc.wa == nil {
 		return nil, whatsapp.ErrNotConfigured

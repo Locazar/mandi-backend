@@ -126,6 +126,22 @@ func (h *CustomerWAHandler) GetLog(ctx *gin.Context) {
 	response.SuccessResponse(ctx, http.StatusOK, "Log fetched", rows)
 }
 
+// GetSentPhones godoc
+//
+//	@Summary	Numbers already sent a template (for the broadcast "already sent" selection)
+//	@Security	BearerAuth
+//	@Tags		CustomerWA
+//	@Param		template_name	query	string	false	"Only numbers sent this template; empty = any template"
+//	@Router		/admin/customer-whatsapp/whatsapp/sent [get]
+func (h *CustomerWAHandler) GetSentPhones(ctx *gin.Context) {
+	rows, err := h.uc.SentPhones(ctx.Request.Context(), ctx.Query("template_name"))
+	if err != nil {
+		response.ErrorResponse(ctx, http.StatusInternalServerError, "Failed to fetch sent numbers", err, nil)
+		return
+	}
+	response.SuccessResponse(ctx, http.StatusOK, "Sent numbers fetched", rows)
+}
+
 // GetTemplates godoc
 //
 //	@Summary	Approved WhatsApp templates (for the admin-portal picker)
